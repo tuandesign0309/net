@@ -38,6 +38,13 @@ const segmenter = once(async () => {
   return vision.ImageSegmenter.createFromOptions(files, { baseOptions: { modelAssetBuffer, delegate: 'CPU' }, runningMode: 'IMAGE', outputConfidenceMasks: true, outputCategoryMask: false });
 });
 
+/** For the camera: returns a function that finds up to two faces in the next frame, fast enough to follow them. */
+export const watchFaces = once(async () => {
+  const [{ vision, files }, modelAssetBuffer] = await Promise.all([runtime(), model('face_landmarker.txt')]);
+  const finder = await vision.FaceLandmarker.createFromOptions(files, { baseOptions: { modelAssetBuffer, delegate: 'CPU' }, runningMode: 'VIDEO', numFaces: 2 });
+  let time = 0;
+  return canvas => finder.detectForVideo(canvas, time = Math.max(time + 1, performance.now())).faceLandmarks.map(faceFromLandmarks);
+});
 export const prepare = landmarker;
 export const detectFaces = async canvas => (await landmarker()).detect(canvas).faceLandmarks.map(faceFromLandmarks);
 

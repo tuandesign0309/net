@@ -6,6 +6,7 @@ import { NETWORKS, forNetwork, fitting, scaled, sharpened, atFullSize } from './
 import * as ops from './ops.js';
 import { drawObjects, corners, hit } from './overlay.js';
 import { Collage, RATIOS } from './collage.js';
+import { Camera } from './camera.js';
 
 const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
@@ -513,8 +514,13 @@ const brushes = {
 };
 
 // ---- Opening and closing
+let camera = null, fromCamera = false;
+function openCamera() {
+  camera ??= new Camera({ ui: { el, button, slider, row }, onShot: (canvas, shot) => openPhoto(canvas, { shot }), onClose: goHome, onPick: () => { goHome(); choose(null); }, onNative: () => { goHome(); jump = null; $('camera').click(); } });
+  show('cam'); camera.show();
+}
 let original = null; // the file as it was picked, for exports larger than the working copy
-async function openPhoto(source, { restored, jump, kept } = {}) {
+async function openPhoto(source, { restored, jump, kept, shot } = {}) {
   if (busy) return;
   try {
     await working('Đang mở ảnh', async () => {
@@ -523,12 +529,12 @@ async function openPhoto(source, { restored, jump, kept } = {}) {
       engine.onRestore = draw;
       original = restored ? kept?.original ?? null : source instanceof HTMLCanvasElement ? null : source;
       await setBase(canvas, { turns: restored ? kept?.turns ?? [] : [] });
-      edits = upgraded(restored); past = []; future = []; autoBases = null; tool = null; selected = null; keepDraft.base = keepDraft.original = null; committed = { edits, base }; saved = !restored;
+      edits = shot ? { ...newEdits(), ...shot } : upgraded(restored); fromCamera = !!shot; past = []; future = []; autoBases = null; tool = null; selected = null; keepDraft.base = keepDraft.original = null; committed = { edits, base }; saved = !restored;
       if (edits.v.hair || edits.v.bgBlur || edits.v.bgMix) base.scene = engine.setScene(await segment(engine.small));
       makeThumbs();
     });
     // Asked for every new photo, since the person in it changes. Never guessed from the face.
-    if (!restored && face()) {
+    if (!restored && !shot && face()) {
       show('editor'); resetZoom(); refresh();
       const who = await askWho();
       if (who !== edits.who) { edits = { ...edits, who }; committed = { edits, base }; await working('Đang chuẩn bị', async () => makeThumbs()); }
@@ -571,12 +577,12 @@ function finish(canvas, from) {
   return working('Đang tạo ảnh', async () => {
     finished = canvas();
     if (from !== 'editor' && goal === 'orig') goal = 'new'; // A collage has no original.
-    await makeResult(); show('done'); saved = true;
+    $('another').textContent = fromCamera ? 'Chụp tiếp' : 'Chỉnh ảnh khác'; await makeResult(); show('done'); saved = true;
   }).catch(error => { console.error(error); toast('Không tạo được ảnh. Hãy đóng bớt ứng dụng rồi thử lại.'); draw(); });
 }
 
 // ---- What to save: how large, in which format, or a copy made for one network.
-const GOALS = { ultra: 'Lớn và nét nhất.', new: 'Bản mới, gọn nhẹ.', orig: 'Giữ đúng kích thước ảnh gốc.', social: '' };
+const GOALS = { ultra: 'Lớn và nét nhất.', new: 'Nhẹ, dễ gửi.', orig: 'Giữ đúng kích thước ảnh gốc.', social: '' };
 let finished = null, goal = 'new', format = 'jpeg', network = NETWORKS[0], shape = NETWORKS[0][1], crisp = 0.5, order = 0;
 try { const last = JSON.parse(localStorage.getItem('export')); if (GOALS[last.goal] !== undefined) goal = last.goal; if (last.format === 'png') format = 'png'; } catch { /* First time, or storage is off. */ }
 
@@ -614,7 +620,7 @@ async function makeResult() {
   exportChoices();
   try { localStorage.setItem('export', JSON.stringify({ goal, format })); } catch { /* Not kept. */ }
 }
-const remake = () => working('Đang tạo ảnh', makeResult).catch(error => { console.error(error); $('saveError').textContent = 'Không tạo được ảnh này. Hãy thử lại hoặc chọn Ảnh mới.'; });
+const remake = () => working('Đang tạo ảnh', makeResult).catch(error => { console.error(error); $('saveError').textContent = 'Không tạo được ảnh này. Hãy thử lại hoặc chọn Gọn nhẹ.'; });
 function exportChoices() {
   for (const b of document.querySelectorAll('[data-goal]')) b.setAttribute('aria-pressed', b.dataset.goal === goal);
   for (const b of document.querySelectorAll('[data-format]')) b.setAttribute('aria-pressed', b.dataset.format === format);
@@ -640,7 +646,7 @@ $('start').onclick = () => choose(null);
 $('oneTap').innerHTML = `${icon('spark')}Làm đẹp 1 chạm`; $('oneTap').onclick = () => choose(['auto']);
 $('auto').innerHTML = `${icon('spark')}1 chạm`; $('auto').setAttribute('aria-label', 'Làm đẹp 1 chạm'); $('auto').onclick = () => openTool(AUTO);
 $('dockEdit').onclick = () => $('home').scrollTo({ top: 0, behavior: 'smooth' });
-$('dockCamera').onclick = () => { jump = null; $('camera').click(); };
+$('dockCamera').onclick = openCamera;
 $('dockCollage').onclick = () => $('files').click();
 $('resume').onclick = async () => { const [photo, last, original, turns] = await Promise.all(['photo', 'edits', 'original', 'turns'].map(store.get)); if (photo) openPhoto(photo, { restored: last ?? newEdits(), kept: { original, turns } }); else $('resume').hidden = true; };
 $('file').onchange = $('camera').onchange = e => { const [f] = e.target.files; e.target.value = ''; if (f) openPhoto(f, { jump }); };
@@ -649,14 +655,15 @@ for (const b of document.querySelectorAll('#ask [data-who]')) b.onclick = () => 
 $('undo').onclick = () => travel(past, future);
 $('redo').onclick = () => travel(future, past);
 $('cancel').onclick = cancelTool; $('accept').onclick = acceptTool;
-$('close').onclick = () => { if (busy) return; if (tool) return cancelTool(); if (saved || !past.length) goHome(); else $('leave').showModal(); };
-$('discard').onclick = async () => { $('leave').close(); clearTimeout(draftTimer); await store.clear(); goHome(); };
+$('close').onclick = () => { if (busy) return; if (tool) return cancelTool(); if (saved || (!past.length && !fromCamera)) leave(); else $('leave').showModal(); };
+$('discard').onclick = async () => { $('leave').close(); clearTimeout(draftTimer); await store.clear(); leave(); };
+const leave = () => fromCamera ? openCamera() : goHome();
 $('stay').onclick = () => $('leave').close();
 $('save').onclick = async () => { if (busy) return; if (tool) await acceptTool(); await document.fonts.ready; finish(() => flat(PHOTO_SIDE), 'editor'); };
 $('doneBack').onclick = () => { show(doneFrom); if (doneFrom === 'editor') refresh(); else collage.show(); };
-$('doneHome').onclick = goHome; $('another').onclick = () => { goHome(); choose(null); };
+$('doneHome').onclick = goHome; $('another').onclick = () => { if (fromCamera) return openCamera(); goHome(); choose(null); };
 $('download').onclick = async () => {
-  const kind = goal === 'social' ? network[0].toLowerCase() : { ultra: 'ultra', new: 'moi', orig: 'goc' }[goal], name = `xinh-lung-linh-${kind}-${Date.now()}.${format === 'png' ? 'png' : 'jpg'}`, file = new File([resultBlob], name, { type: `image/${format}` });
+  const kind = goal === 'social' ? network[0].toLowerCase() : { ultra: 'ultra', new: 'gon', orig: 'goc' }[goal], name = `xinh-lung-linh-${kind}-${Date.now()}.${format === 'png' ? 'png' : 'jpg'}`, file = new File([resultBlob], name, { type: `image/${format}` });
   if (!downloads && navigator.canShare?.({ files: [file] })) { // On iPhone this sheet offers "Lưu hình ảnh".
     try { await navigator.share({ files: [file] }); } catch (error) { if (error.name !== 'AbortError') $('saveError').textContent = 'Chưa mở được bảng lưu. Bạn hãy giữ vào ảnh để lưu.'; }
     return;
@@ -697,5 +704,5 @@ $('collageNext').onclick = () => openPhoto(collage.picture());
 
 goHome();
 prepare().catch(() => {});
-if (!window.claude && window === window.top) { $('download').hidden = false; $('download').textContent = 'Lưu ảnh'; }
+if (!window.claude && window === window.top) { $('download').hidden = false; }
 window.claude?.use?.('downloads').then(d => { downloads = d; $('download').hidden = !d; }).catch(() => {});

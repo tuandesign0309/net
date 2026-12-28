@@ -222,6 +222,19 @@ export class Engine {
     return faces;
   }
 
+  /** One camera frame. `small` is the same frame for measuring, and `detail` is how much finer the makeup is drawn. */
+  live(photo, small, faces, need, detail) {
+    const w = small.width, h = small.height, found = faces.filter(f => faceFrame(f, w, h)), before = this.maps?.light;
+    let maps = null;
+    if (found.length) {
+      const { data } = small.getContext('2d').getImageData(0, 0, w, h), skin = skinMask(data, w, h, found), makeW = Math.round(w * detail), makeH = Math.round(h * detail);
+      const light = before ? before + (skin.light - before) * 0.15 : skin.light; // The camera's own exposure steps would flicker.
+      maps = { w, h, faces: found, light, makeW, makeH, makeup: makeupMasks(found, makeW, makeH, need), ...smoothingMaps(data, w, h, Math.max(2, Math.round(skin.widest * 0.07)), skin) };
+    }
+    Object.assign(this, { photo, faces: found, maps, scene: null, small, width: photo.width, height: photo.height });
+    this.upload();
+  }
+
   /** Shows small pixel edits at once and refreshes the skin maps after the user pauses. */
   replacePixels(photo) {
     const { gl } = this;
@@ -268,7 +281,7 @@ export class Engine {
       gl.activeTexture(gl.TEXTURE1 + i);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, data ? maps.w : 1, data ? maps.h : 1, 0, gl.RGBA, gl.FLOAT, data ?? new Float32Array(4));
     });
-    [...(maps?.makeup ?? [null, null, null, null]).map(data => ({ ...maps, data })), scene].forEach((m, i) => {
+    [...(maps?.makeup ?? [null, null, null, null]).map(data => ({ w: maps?.makeW ?? maps?.w, h: maps?.makeH ?? maps?.h, data })), scene].forEach((m, i) => {
       gl.activeTexture(gl.TEXTURE4 + i);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, m?.data ? m.w : 1, m?.data ? m.h : 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, m?.data ?? new Uint8Array(4));
     });

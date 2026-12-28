@@ -2,6 +2,7 @@
 <html lang="vi">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'self' blob: data:">
 <title>Xinh lung linh</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Dancing+Script:wght@600&family=Lobster&family=Oswald:wght@600&family=Playfair+Display:wght@600&display=swap">
@@ -69,6 +70,14 @@
   </section>
 </main>
 
+<main id="cam" hidden>
+  <header><button id="camClose" aria-label="Đóng camera"></button><span></span><button id="camTimer" class="pill"></button><button id="camRatio" class="pill" aria-label="Đổi khung hình"></button><button id="camWho" class="pill" aria-label="Đổi chế độ Nam hoặc Nữ"></button></header>
+  <section id="camStage"><video id="camVideo" playsinline muted autoplay aria-hidden="true"></video><canvas id="camView" aria-label="Hình từ camera, chạm để ẩn hoặc hiện công cụ"></canvas><p id="camHint" hidden></p><b id="camCount" role="timer" hidden></b>
+    <div id="camFail" hidden><p id="camFailText" role="alert"></p><button id="camRetry" class="hot">Thử lại</button><button id="camNative">Dùng máy ảnh của điện thoại</button></div></section>
+  <section id="camBottom"><div id="camPanel"></div><div id="camKeys"><button id="camPick" aria-label="Chọn ảnh có sẵn"></button><button id="camShoot" aria-label="Chụp"></button><button id="camFlip" aria-label="Đổi camera trước hoặc sau"></button></div></section>
+  <div id="camFlash" hidden></div>
+</main>
+
 <main id="collage" hidden>
   <header><button id="collageClose" aria-label="Đóng ghép ảnh"></button><h2>Ghép ảnh</h2><button id="collageNext" class="hot">Tiếp</button></header>
   <section id="collageStage"><canvas id="collageView" aria-label="Ảnh ghép, kéo từng ô để chỉnh vị trí"></canvas></section>
@@ -78,7 +87,7 @@
 <main id="done" hidden>
   <header><button id="doneBack" aria-label="Quay lại chỉnh"></button><h2>Ảnh đã sẵn sàng</h2><button id="doneHome" aria-label="Về trang chủ"></button></header>
   <section><img id="result" alt="Ảnh đã chỉnh"></section>
-  <footer><div class="pick" role="group" aria-label="Cỡ ảnh"><button data-goal="ultra">Ultra</button><button data-goal="new">Ảnh mới</button><button data-goal="orig">Nguyên gốc</button></div><div id="exportRow"><div class="pick" role="group" aria-label="Định dạng"><button data-format="jpeg">JPEG</button><button data-format="png">PNG</button></div><button data-goal="social">Mạng xã hội</button></div><div id="socialTools" hidden></div><p id="saveNote"></p><button id="download" class="hot" hidden>Tải file ảnh</button><button id="another">Chỉnh ảnh khác</button><p id="saveError" role="alert"></p></footer>
+  <footer><div class="pick" role="group" aria-label="Cỡ ảnh"><button data-goal="ultra">Ultra</button><button data-goal="new">Gọn nhẹ</button><button data-goal="orig">Nguyên gốc</button></div><div id="exportRow"><div class="pick" role="group" aria-label="Định dạng"><button data-format="jpeg">JPEG</button><button data-format="png">PNG</button></div><button data-goal="social">Mạng xã hội</button></div><div id="socialTools" hidden></div><p id="saveNote"></p><button id="download" class="hot" hidden>Lưu thành ảnh mới</button><button id="another">Chỉnh ảnh khác</button><p id="saveError" role="alert"></p></footer>
 </main>
 
 <div id="busy" role="status" hidden><i></i><p id="busyText">Đang mở ảnh</p></div>

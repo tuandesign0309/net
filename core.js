@@ -88,8 +88,10 @@ const median = v => v.sort((a, b) => a - b)[v.length >> 1];
 const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 
 /** Rasterizes `draw(ctx, face, P)` for each face to one blurred float layer. */
+let sheet = null; // One canvas for all layers: the camera needs several per frame.
 function layer(faces, w, h, blur, draw) {
-  const c = newCanvas(w, h), g = c.getContext('2d', { willReadFrequently: true });
+  sheet ??= newCanvas(w, h).getContext('2d', { willReadFrequently: true });
+  const g = sheet; g.canvas.width = w; g.canvas.height = h; // Also clears every setting.
   g.fillStyle = '#000'; g.fillRect(0, 0, w, h);
   g.fillStyle = g.strokeStyle = '#fff'; g.lineCap = g.lineJoin = 'round';
   let widest = 0;
@@ -156,31 +158,32 @@ export function skinMask(rgba, w, h, faces) {
   return { mask: feather(mask), tone: feather(tone), widest, light };
 }
 
-/** Where each makeup product and eye or mouth tool applies: one product per channel. */
-export function makeupMasks(faces, w, h) {
+/** Where each makeup product and eye or mouth tool applies: one product per channel. `need` limits the work to the named layers. */
+export function makeupMasks(faces, w, h, need = null) {
+  const on = name => !need || need.has(name);
   const shift = (p, f, a, d) => [p[0] + f.axis[0] * a + f.down[0] * d, p[1] + f.axis[1] * a + f.down[1] * d];
   const eyeWidth = (e, P) => { const a = P(e.up[0]), b = P(e.up[8]); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
   const eachEye = (P, act) => EYES.forEach((e, n) => act(e, eyeWidth(e, P), n ? 1 : -1)); // sign points outward
   const L = (blur, draw) => layer(faces, w, h, blur, draw);
   const cut = (g, act) => { g.fillStyle = g.strokeStyle = '#000'; act(); g.fillStyle = g.strokeStyle = '#fff'; };
 
-  const lips = L(0.007, (g, f, P) => { fill(g, LIPS.map(P)); cut(g, () => fill(g, MOUTH.map(P))); });
-  const blush = L(0.075, (g, f, P) => EYES.forEach((e, n) => {
+  const lips = on('lips') && L(0.007, (g, f, P) => { fill(g, LIPS.map(P)); cut(g, () => fill(g, MOUTH.map(P))); });
+  const blush = on('blush') && L(0.075, (g, f, P) => EYES.forEach((e, n) => {
     const c = shift(mean(e.cheek.map(P)), f, (n ? 1 : -1) * f.halfWidth * 0.06, -f.height * 0.03);
     g.save(); g.translate(...c); g.rotate(Math.atan2(f.axis[1], f.axis[0]) + (n ? -0.5 : 0.5));
     g.beginPath(); g.ellipse(0, 0, f.halfWidth * 0.27, f.halfWidth * 0.17, 0, 0, 7); g.fill(); g.restore();
   }));
-  const shadow = L(0.022, (g, f, P) => eachEye(P, (e, s, out) => {
+  const shadow = on('shadow') && L(0.022, (g, f, P) => eachEye(P, (e, s, out) => {
     const lid = e.up.map(P), top = lid.map((p, i) => shift(p, f, out * s * 0.1 * (1 - i / 5), -s * (0.13 + 0.17 * Math.sin(Math.PI * Math.min(1, (i + 1.500) / 9)))));
     fill(g, [...lid, ...top.reverse()]);
     cut(g, () => fill(g, eyePoly(e).map(P)));
   }));
-  const liner = L(0.003, (g, f, P) => eachEye(P, (e, s, out) => {
+  const liner = on('liner') && L(0.003, (g, f, P) => eachEye(P, (e, s, out) => {
     const lid = e.up.map(P);
     lid.slice(0, -1).forEach((p, i) => { g.lineWidth = s * (0.055 - 0.005 * i); trace(g, [p, lid[i + 1]]); g.stroke(); });
     fill(g, [shift(lid[1], f, 0, -s * 0.03), shift(lid[0], f, out * s * 0.17, -s * 0.1), shift(lid[0], f, 0, s * 0.015)]);
   }));
-  const lash = L(0.002, (g, f, P) => eachEye(P, (e, s, out) => {
+  const lash = on('lash') && L(0.002, (g, f, P) => eachEye(P, (e, s, out) => {
     const lid = e.up.map(P);
     for (let k = 0; k < 15; k++) {
       const t = k / 15 * 7, i = t | 0, p = [0, 1].map(c => lid[i][c] + (lid[i + 1][c] - lid[i][c]) * (t - i));
@@ -189,25 +192,25 @@ export function makeupMasks(faces, w, h) {
       g.lineWidth = Math.max(0.7, s * 0.014); g.beginPath(); g.moveTo(...p); g.quadraticCurveTo(...mid, ...tip); g.stroke();
     }
   }));
-  const brow = L(0.012, (g, f, P) => EYES.forEach(e => fill(g, e.brow.map(P))));
-  const eyeball = L(0.004, (g, f, P) => EYES.forEach(e => fill(g, eyePoly(e).map(P))));
-  const iris = L(0.005, (g, f, P) => EYES.forEach(e => {
+  const brow = on('brow') && L(0.012, (g, f, P) => EYES.forEach(e => fill(g, e.brow.map(P))));
+  const eyeball = on('eyeball') && L(0.004, (g, f, P) => EYES.forEach(e => fill(g, eyePoly(e).map(P))));
+  const iris = on('lens') && L(0.005, (g, f, P) => EYES.forEach(e => {
     const [c, ...rim] = e.iris.map(P), r = rim.reduce((a, p) => a + Math.hypot(p[0] - c[0], p[1] - c[1]) / 4, 0);
     g.beginPath(); g.arc(...c, r * 0.98, 0, 7); g.fill();
     cut(g, () => { g.beginPath(); g.arc(...c, r * 0.38, 0, 7); g.fill(); });
   }));
-  const lens = iris.map((v, i) => v * eyeball[i]);
-  const teeth = L(0.006, (g, f, P) => fill(g, MOUTH.map(P)));
-  const under = L(0.022, (g, f, P) => eachEye(P, (e, s) => {
+  const lens = iris && iris.map((v, i) => v * eyeball[i]);
+  const teeth = on('teeth') && L(0.006, (g, f, P) => fill(g, MOUTH.map(P)));
+  const under = on('under') && L(0.022, (g, f, P) => eachEye(P, (e, s) => {
     const lid = e.low.map(P);
     fill(g, [...lid.map(p => shift(p, f, 0, s * 0.1)), ...lid.map((p, i) => shift(p, f, 0, s * (0.16 + 0.24 * Math.sin(Math.PI * i / 8)))).reverse()]);
   }));
-  const contour = L(0.055, (g, f, P) => EYES.forEach((e, n) => {
+  const contour = on('contour') && L(0.055, (g, f, P) => EYES.forEach((e, n) => {
     const inward = n ? -1 : 1;
     g.lineWidth = f.halfWidth * 0.15; trace(g, e.jaw.map(P).map(p => shift(p, f, inward * f.halfWidth * 0.05, 0))); g.stroke();
     g.lineWidth = f.halfWidth * 0.09; trace(g, [shift(P(e.jaw[1]), f, inward * f.halfWidth * 0.1, 0), shift(P(e.corner), f, -inward * f.halfWidth * 0.3, -f.height * 0.1)]); g.stroke();
   }));
-  const shine = L(0.022, (g, f, P) => {
+  const shine = on('shine') && L(0.022, (g, f, P) => {
     g.lineWidth = f.halfWidth * 0.045; trace(g, [6, 197, 195, 5].map(P)); g.stroke();
     g.lineWidth = f.halfWidth * 0.1; trace(g, [P(151), P(9)]); g.stroke();
     g.lineWidth = f.halfWidth * 0.08; EYES.forEach((e, n) => { const p = P(e.bone); trace(g, [p, shift(p, f, (n ? 1 : -1) * f.halfWidth * 0.2, -f.height * 0.07)]); g.stroke(); });
@@ -223,8 +226,8 @@ export function makeupMasks(faces, w, h) {
     fill(g, [204, 194, 201, 200, 421, 418, 424, 431, 395, 396, 175, 171, 170, 211].map(P));
   };
   const bare = (g, f, P) => cut(g, () => { fill(g, LIPS.map(P)); g.lineWidth = f.halfWidth * 0.03; g.closePath(); g.stroke(); });
-  const areas = [cheeks, front].map((shape, n) => L(n ? 0.03 : 0.055, (g, f, P) => { shape(g, f, P); bare(g, f, P); }));
-  const hairs = areas.map((area, n) => L(0, (g, f, P) => {
+  const areas = on('areas') ? [cheeks, front].map((shape, n) => L(n ? 0.03 : 0.055, (g, f, P) => { shape(g, f, P); bare(g, f, P); })) : [];
+  const hairs = !on('hairs') ? [] : areas.map((area, n) => L(0, (g, f, P) => {
     let seed = 7 + n;
     const random = () => (seed = seed * 16807 % 2147483647) / 2147483647, m = P(13), W = f.halfWidth;
     for (let k = 0; k < 15000; k++) {
@@ -236,9 +239,10 @@ export function makeupMasks(faces, w, h) {
     g.globalAlpha = 1; bare(g, f, P);
   }).map((v, i) => v * Math.min(1, area[i] * 2.5))); // Tips stop at the jawline.
   const pack = (...ch) => {
+    if (!ch.some(Boolean)) return null;
     const out = new Uint8Array(w * h * 4);
-    ch.forEach((c, k) => { for (let i = 0; i < c.length; i++) out[i * 4 + k] = Math.min(255, c[i] * 255); });
+    ch.forEach((c, k) => { if (c) for (let i = 0; i < c.length; i++) out[i * 4 + k] = Math.min(255, c[i] * 255); });
     return out;
   };
-  return [pack(lips, blush, shadow, liner), pack(lash, brow, lens, eyeball), pack(teeth, under, contour, shine), pack(...areas, ...hairs)];
+  return [pack(lips, blush, shadow, liner), pack(lash, brow, lens, eyeball), pack(teeth, under, contour, shine), pack(areas[0], areas[1], hairs[0], hairs[1])];
 }
