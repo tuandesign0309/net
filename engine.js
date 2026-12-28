@@ -241,7 +241,7 @@ export class Engine {
   }
 
   /** One camera frame. `small` is the same frame for measuring, and `detail` is how much finer the makeup is drawn. */
-  live(photo, small, faces, need, detail) {
+  live(photo, small, faces, need, detail, scene = null) {
     const w = small.width, h = small.height, found = faces.filter(f => faceFrame(f, w, h)), before = this.maps?.light;
     let maps = null;
     if (found.length) {
@@ -249,7 +249,7 @@ export class Engine {
       const light = before ? before + (skin.light - before) * 0.15 : skin.light; // The camera's own exposure steps would flicker.
       maps = { w, h, faces: found, light, makeW, makeH, makeup: makeupMasks(found, makeW, makeH, need), ...smoothingMaps(data, w, h, Math.max(2, Math.round(skin.widest * 0.07)), skin) };
     }
-    Object.assign(this, { photo, faces: found, maps, scene: null, small, width: photo.width, height: photo.height });
+    Object.assign(this, { photo, faces: found, maps, scene, small, width: photo.width, height: photo.height });
     this.upload();
   }
 

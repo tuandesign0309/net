@@ -49,8 +49,9 @@ export const prepare = landmarker;
 export const detectFaces = async canvas => (await landmarker()).detect(canvas).faceLandmarks.map(faceFromLandmarks);
 
 /** Hair and whole person as low-resolution floats. */
-export async function segment(canvas) {
-  const tool = await segmenter(), small = document.createElement('canvas');
+export async function segment(canvas, ready) {
+  const tool = await segmenter(); ready?.();
+  const small = document.createElement('canvas');
   small.width = small.height = 256;
   small.getContext('2d').drawImage(canvas, 0, 0, 256, 256);
   const result = tool.segment(small), [back, hair] = result.confidenceMasks, w = back.width, h = back.height;

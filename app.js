@@ -7,6 +7,7 @@ import * as ops from './ops.js';
 import { drawObjects, corners, hit } from './overlay.js';
 import { Collage, RATIOS } from './collage.js';
 import { Camera } from './camera.js';
+import { Shots } from './shots.js';
 
 const $ = id => document.getElementById(id), clamp = (v, a, b) => Math.min(Math.max(v, a), b);
 const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
@@ -542,9 +543,48 @@ const brushes = {
 // ---- Opening and closing
 let camera = null, fromCamera = false;
 function openCamera() {
-  camera ??= new Camera({ ui: { el, button, slider, row }, onShot: (canvas, shot) => openPhoto(canvas, { shot }), onClose: goHome, onPick: () => { goHome(); choose(null); }, onNative: () => { goHome(); jump = null; $('camera').click(); } });
+  shots ??= new Shots({ toBlob, save: saver(), changed: showShots }); showShots();
+  camera ??= new Camera({ ui: { el, button, slider, row }, onShot: (...shot) => { shots.add(...shot); }, full: () => shots.full, onClose: () => { if (shots.unsaved.length && !shots.reminded) { shots.reminded = true; show('cam'); return openRoll(goHome); } goHome(); }, onNative: () => { goHome(); jump = null; $('camera').click(); } });
   show('cam'); camera.show();
 }
+// ---- Photos from the camera: saved at once, and kept at hand for editing.
+let shots = null, rollThen = null;
+/** How this phone stores a photo without asking, or null where only the share sheet can. */
+function saver() {
+  if (PHONE) return file => toPhone(file, 'save');
+  if (window.claude || (!ANDROID && navigator.canShare?.({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] }))) return null;
+  return async file => { const a = el('a'), url = URL.createObjectURL(file); a.href = url; a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); };
+}
+function showShots() {
+  const key = $('camRoll'), [last] = shots.list, left = shots.unsaved.length, failed = shots.list.find(s => s.state === 'failed');
+  if (last) { const i = el('img'); i.src = last.thumb; i.alt = ''; key.replaceChildren(i); } else key.innerHTML = icon('picture');
+  key.classList.toggle('busy', shots.waiting > 0); key.setAttribute('aria-label', last ? `Xem ${shots.list.length} ảnh vừa chụp` : 'Chọn ảnh có sẵn');
+  if (failed && !failed.told) { failed.told = true; toast(`Có ảnh chưa lưu được. Chạm ảnh nhỏ ở góc để lưu lại. ${failed.error}`.slice(0, 160)); }
+  if (!shots.save && last?.state === 'ready' && !shots.told) { shots.told = true; toast('Bạn cứ chụp tiếp. Xong thì chạm ảnh nhỏ ở góc để lưu tất cả vào máy.'); }
+  if (left) shots.reminded = false;
+  if ($('roll').open) fillRoll();
+}
+function fillRoll() {
+  const ready = shots.unsaved.filter(s => s.file), n = ready.length;
+  $('rollGrid').replaceChildren(...shots.list.map((s, i) => {
+    const b = button('', '', () => { if (!s.raw) return; rollThen = null; $('roll').close(); camera.close(); openPhoto(s.raw, { shot: s.edits }); }), img = el('img');
+    img.src = s.thumb; img.alt = `Ảnh ${i + 1}`; b.append(img); if (s.state !== 'saved') b.append(el('small', '', { work: 'Đang lưu', failed: 'Chưa lưu được', ready: 'Chưa lưu' }[s.state])); return b;
+  }));
+  $('rollNote').textContent = shots.waiting ? `Đang lưu ${shots.waiting} ảnh. Chạm một ảnh để chỉnh thêm.` : n ? `Còn ${n} ảnh chưa lưu vào máy.` : 'Đã lưu hết. Chạm một ảnh để chỉnh thêm.';
+  $('rollSend').hidden = !n; $('rollSend').textContent = `Lưu ${n} ảnh vào máy`;
+  $('rollClose').textContent = rollThen ? 'Thoát camera' : 'Chụp tiếp'; $('rollPick').hidden = !!rollThen;
+  $('rollSend').onclick = async () => {
+    if (shots.save) return shots.again();
+    try { await navigator.share({ files: ready.map(s => s.file) }); for (const s of ready) s.state = 'saved'; showShots(); }
+    catch (error) { if (error.name !== 'AbortError') { console.error(error); toast('Chưa mở được bảng lưu ảnh. Bạn hãy thử lại.'); } }
+  };
+}
+function openRoll(then) { rollThen = then ?? null; fillRoll(); $('roll').showModal(); }
+$('roll').onclose = () => { const then = rollThen; rollThen = null; then?.(); };
+$('rollClose').onclick = () => $('roll').close();
+$('rollPick').onclick = () => { $('roll').close(); camera.close(); goHome(); choose(null); };
+$('camRoll').onclick = () => { if (shots.list.length) return openRoll(); camera.close(); goHome(); choose(null); };
+
 let originalLost = false; // a draft from before whose original can no longer be read
 let original = null; // the file as it was picked, for exports larger than the working copy
 async function openPhoto(source, { restored, jump, kept, shot } = {}) {
@@ -705,8 +745,10 @@ $('save').onclick = async () => { if (busy) return; if (tool) await acceptTool()
 $('doneBack').onclick = () => { show(doneFrom); if (doneFrom === 'editor') refresh(); else collage.show(); };
 $('doneHome').onclick = goHome; $('another').onclick = () => { if (fromCamera) return openCamera(); goHome(); choose(null); };
 const PHONE = window.XinhApp; // Present only inside the Android and iPhone apps.
-/** Hands the photo to the app around this page. `act` is 'save' or 'share'. */
-async function toPhone(file, act) {
+/** Hands the photo to the app around this page. `act` is 'save' or 'share'. One at a time: a photo travels in parts. */
+let handing = Promise.resolve();
+const toPhone = (file, act) => { const turn = handing.then(() => handOver(file, act)); handing = turn.catch(() => {}); return turn; };
+async function handOver(file, act) {
   const check = error => { if (error) throw new Error(error); }, bytes = new Uint8Array(await file.arrayBuffer()), step = 3 << 18;
   check(await PHONE.begin());
   for (let i = 0; i < bytes.length; i += step) {
