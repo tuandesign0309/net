@@ -568,13 +568,13 @@ $('save').onclick = async () => { if (busy) return; if (tool) await acceptTool()
 $('doneBack').onclick = () => { show(doneFrom); if (doneFrom === 'editor') refresh(); else collage.show(); };
 $('doneHome').onclick = goHome; $('another').onclick = () => { goHome(); choose(null); };
 $('download').onclick = async () => {
-  const name = `net-${Date.now()}.jpg`, file = new File([resultBlob], name, { type: 'image/jpeg' });
+  const name = `xinh-lung-linh-${Date.now()}.jpg`, file = new File([resultBlob], name, { type: 'image/jpeg' });
   if (!downloads && navigator.canShare?.({ files: [file] })) { // On iPhone this sheet offers "Lưu hình ảnh".
     try { await navigator.share({ files: [file] }); } catch (error) { if (error.name !== 'AbortError') $('saveError').textContent = 'Chưa mở được bảng lưu. Bạn hãy giữ vào ảnh để lưu.'; }
     return;
   }
   if (!downloads) { const a = el('a'); a.href = resultURL; a.download = name; a.click(); return; }
-  try { await downloads.save({ filename: `net-${Date.now()}.jpg`, data: resultBlob }); $('saveError').textContent = ''; }
+  try { await downloads.save({ filename: `xinh-lung-linh-${Date.now()}.jpg`, data: resultBlob }); $('saveError').textContent = ''; }
   catch (error) { console.error(error); $('saveError').textContent = 'Chưa tải được file. Bạn hãy giữ vào ảnh để lưu.'; }
 };
 const compare = on => { if (comparing !== on) { comparing = on; if (!on) $('work').hidden = true; hint(on ? 'Ảnh gốc' : tool?.hint ?? ''); draw(); } };
