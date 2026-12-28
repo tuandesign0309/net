@@ -97,6 +97,6 @@
 <dialog id="leave" aria-labelledby="leaveTitle"><h2 id="leaveTitle">Bỏ các chỉnh sửa?</h2><p>Ảnh gốc trong máy vẫn còn nguyên.</p><button id="discard" class="hot">Bỏ chỉnh sửa</button><button id="stay">Chỉnh tiếp</button></dialog>
 <input id="file" type="file" accept="image/*" aria-label="Chọn ảnh" tabindex="-1"><input id="files" type="file" accept="image/*" multiple aria-label="Chọn nhiều ảnh" tabindex="-1"><input id="camera" type="file" accept="image/*" capture="user" aria-label="Chụp ảnh" tabindex="-1">
 <script type="module" src="app.js"></script>
-<script>navigator.serviceWorker?.register('sw.js').catch(() => {})</script>
+<script>window.XinhApp||navigator.serviceWorker?.register('sw.js').catch(() => {})</script>
 </body>
 </html>

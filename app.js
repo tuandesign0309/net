@@ -704,7 +704,20 @@ $('stay').onclick = () => $('leave').close();
 $('save').onclick = async () => { if (busy) return; if (tool) await acceptTool(); await document.fonts.ready; finish(() => flat(PHOTO_SIDE), 'editor'); };
 $('doneBack').onclick = () => { show(doneFrom); if (doneFrom === 'editor') refresh(); else collage.show(); };
 $('doneHome').onclick = goHome; $('another').onclick = () => { if (fromCamera) return openCamera(); goHome(); choose(null); };
+const PHONE = window.XinhApp; // Present only inside the Android app.
+/** Hands the photo to the Android app. `act` is 'save' or 'share'. */
+async function toPhone(file, act) {
+  const check = error => { if (error) throw new Error(error); }, bytes = new Uint8Array(await file.arrayBuffer()), step = 3 << 18;
+  check(PHONE.begin());
+  for (let i = 0; i < bytes.length; i += step) {
+    let text = '';
+    for (let k = i; k < Math.min(i + step, bytes.length); k += 32768) text += String.fromCharCode(...bytes.subarray(k, Math.min(k + 32768, i + step)));
+    check(PHONE.add(btoa(text)));
+  }
+  check(PHONE[act](file.name, file.type));
+}
 async function shareFile(file) {
+  if (PHONE) { try { await toPhone(file, 'share'); } catch (error) { console.error(error); $('saveError').textContent = 'Chưa mở được bảng chia sẻ. Bạn hãy thử lại.'; } return; }
   try { await navigator.share({ files: [file] }); } catch (error) { if (error.name !== 'AbortError') $('saveError').textContent = 'Chưa mở được bảng chia sẻ. Bạn hãy giữ vào ảnh để lưu.'; }
 }
 function resultFile() {
@@ -714,6 +727,11 @@ function resultFile() {
 $('share').onclick = () => shareFile(resultFile());
 $('download').onclick = async () => {
   const file = resultFile(), { name } = file;
+  if (PHONE) {
+    try { await toPhone(file, 'save'); $('saveError').textContent = ''; toast('Đã lưu vào thư viện ảnh, album Xinh lung linh.'); }
+    catch (error) { console.error(error); $('saveError').textContent = `Chưa lưu được ảnh. Bạn hãy thử lại. (${error.message.slice(0, 80)})`; }
+    return;
+  }
   if (!downloads && !ANDROID && navigator.canShare?.({ files: [file] })) return shareFile(file); // On iPhone this sheet offers "Lưu hình ảnh".
   if (!downloads) { // Android's sheet has no "save", so the photo goes straight to the phone.
     const a = el('a'); a.href = resultURL; a.download = name; a.click();
@@ -753,7 +771,8 @@ function collagePanel() {
 $('collageClose').onclick = goHome;
 $('collageNext').onclick = () => openPhoto(collage.picture());
 
-$('share').hidden = !ANDROID || !navigator.canShare?.({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] });
+if (PHONE) $('camNative').hidden = true; // Its own camera screen is the only one here.
+$('share').hidden = !PHONE && (!ANDROID || !navigator.canShare?.({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] }));
 addEventListener('beforeinstallprompt', e => {
   e.preventDefault(); $('install').innerHTML = icon('down'); $('install').append('Cài app vào máy'); $('install').hidden = false;
   $('install').onclick = async () => { $('install').hidden = true; await e.prompt(); };
