@@ -37,7 +37,7 @@ export class Camera {
     for (const [id, name] of [['camClose', 'close'], ['camFlip', 'swap'], ['camGridKey', 'grid'], ['camLight', 'bolt']]) $(id).innerHTML = icon(name);
     $('camClose').onclick = () => { this.close(); onClose(); };
     $('camGridKey').onclick = () => { this.grid = !this.grid; this.keep(); this.header(); };
-    $('camLight').onclick = () => { if (!this.stream) return; this.flash = !this.flash; this.header(); this.lamp(); };
+    $('camLight').onclick = () => { this.flash = !this.flash; this.header(); this.say(!this.flash ? 'Đã tắt flash' : this.facing === 'user' ? 'Màn hình sẽ loé sáng khi chụp' : 'Đèn sẽ sáng khi chụp', 1500); };
     $('camFlip').onclick = () => { if (this.starting) return; this.facing = this.facing === 'user' ? 'environment' : 'user'; this.keep(); this.start(); };
     $('camRatio').onclick = () => { this.ratio = (this.ratio + 1) % RATIOS.length; this.keep(); this.header(); };
     $('camTimer').onclick = () => { this.timer = (this.timer + 1) % TIMERS.length; this.header(); };
@@ -65,7 +65,7 @@ export class Camera {
       this.stream = stream; this.video.srcObject = stream; await this.video.play();
       this.engine ??= new Engine($('camView'));
       this.track = stream.getVideoTracks()[0]; this.can = this.track.getCapabilities?.() ?? {}; this.hard = this.zoom = this.aim = 1; this.drawn = null; this.told = {}; this.turning = this.pinching = false; this.light = 0; this.scene = null; this.zoomKeys(); this.header(); $('camFocus').hidden = true;
-      this.watch(run); if (this.flash && this.facing !== 'user') this.lamp();
+      this.watch(run);
       this.last = []; this.thumbs = {}; this.finder(); this.loop(run);
     } catch (error) {
       if (run !== this.run) return;
@@ -126,17 +126,18 @@ export class Camera {
     const more = Math.max(1, Math.max(1, this.zoom / this.hard) * this.hard / (this.drawn ?? this.zoom)), view = $('camView').style;
     if (more > 1.002 && !this.turning) { const edge = (50 * (1 - 1 / more)).toFixed(3); view.transform = `scale(${more.toFixed(4)})`; view.clipPath = `inset(${edge}%)`; } else if (view.transform) view.transform = view.clipPath = '';
   }
-  /** The light on the back stays on while chosen, so its effect is seen before the shot. */
-  async lamp() {
-    const { track, run } = this, say = text => { $('camHint').textContent = text; $('camHint').hidden = false; clearTimeout(this.waitTimer); this.waitTimer = setTimeout(() => { $('camHint').hidden = true; }, 2600); };
-    if (this.facing === 'user') { if (this.flash) say('Màn hình sẽ loé sáng khi chụp'); return; }
-    let why = this.can.torch ? '' : 'không có đèn';
-    for (let k = 0; k < 2 && !why; k++) {
-      try { if (k) { await this.tell({ torch: !this.flash }); await sleep(150); } await this.tell({ torch: this.flash }); } catch (error) { console.error(error); why = error.name; }
-      await sleep(350); if (run !== this.run) return;
-      if (!!track.getSettings().torch === this.flash) return;
-    }
-    if (this.flash) { this.flash = false; this.header(); say(`Chưa bật được đèn (${why || 'máy không trả lời'})`); }
+  say(text, time = 2600) { $('camHint').textContent = text; $('camHint').hidden = false; clearTimeout(this.waitTimer); this.waitTimer = setTimeout(() => { $('camHint').hidden = true; }, time); }
+  /** The light on the back, only for the moment of a shot. Returns why it stayed dark, or an empty text. */
+  async lamp(on) {
+    if (!this.can.torch) return on ? 'máy này không có đèn' : '';
+    const { track } = this;
+    try {
+      await this.tell({ torch: on }); if (!on) return '';
+      await sleep(550); // The camera adjusts to the light.
+      if (track.getSettings().torch) return '';
+      await this.tell({ torch: false }); await this.tell({ torch: true }); await sleep(550);
+      return track.getSettings().torch ? '' : 'máy không trả lời';
+    } catch (error) { console.error(error); return error.name; }
   }
   zoomKeys() {
     const [min, max] = this.range, stops = [...(min < 1 ? [min] : []), 1, 2, ...(max >= 5 && this.facing !== 'user' ? [5] : [])], near = stops.findLast(s => this.aim >= s - 0.05) ?? stops[0];
@@ -270,18 +271,19 @@ export class Camera {
   }
   async shoot() {
     if (this.shooting) { this.next = true; return; } // A quick second tap waits its turn.
-    if (this.full()) { $('camHint').textContent = 'Đang lưu ảnh, bạn chờ một chút'; $('camHint').hidden = false; clearTimeout(this.waitTimer); this.waitTimer = setTimeout(() => { $('camHint').hidden = true; }, 1500); return; }
+    if (this.full()) { this.say('Đang lưu ảnh, bạn chờ một chút', 1500); return; }
     this.shooting = true;
-    const { flash, facing } = this, screen = flash && facing === 'user';
+    const { flash, facing } = this, screen = flash && facing === 'user', torch = flash && !screen;
     try {
       // The camera needs a moment to adjust to the light of the screen.
       if (screen) { $('camFlash').hidden = false; await sleep(450); }
+      const dark = torch ? await this.lamp(true) : ''; if (dark) this.say(`Đèn không sáng (${dark})`, 5000);
       if (!this.stream) return;
       const canvas = this.grab(newCanvas(), SHOT_SIDE), edits = structuredClone(this.wanted), small = newCanvas(), k = 160 / Math.max($('camView').width, $('camView').height);
       small.width = $('camView').width * k; small.height = $('camView').height * k; small.getContext('2d').drawImage($('camView'), 0, 0, small.width, small.height);
       this.onShot(canvas, edits, small);
       if (!screen) { $('camFlash').hidden = false; await sleep(70); }
-    } finally { $('camFlash').hidden = true; this.shooting = false; }
+    } finally { $('camFlash').hidden = true; if (torch && this.stream) await this.lamp(false); this.shooting = false; }
     if (this.next) { this.next = false; if (this.stream) this.shoot(); }
   }
 
