@@ -51,6 +51,7 @@ header .hot{height:36px;padding:0 20px}
 #corner button:disabled{opacity:1;color:#c3c2c8}
 #corner svg{width:21px;height:21px}
 #corner #auto{width:auto;padding:0 18px 0 13px;border-radius:20px;background:var(--hot);color:#fff;font-size:14px;display:flex;align-items:center;gap:6px;box-shadow:0 3px 12px #e0409c55}
+#corner #reset{width:auto;padding:0 11px;border-radius:20px;font-size:13px;font-weight:600;white-space:nowrap}
 #compare{touch-action:none}
 #panel{background:var(--bg);padding-bottom:var(--bottom)}
 #slot.tall{height:184px;justify-content:space-evenly}

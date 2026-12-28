@@ -82,6 +82,19 @@ export const TABS = [
 const F = (id, title, group, g = {}) => ({ id, title, group, g });
 export const FILTERS = [
   F('none', 'Gốc', ''),
+  // Colors in the manner of the mirrorless cameras and moods that the ReLens app offers.
+  F('xs20', 'XS20', 'Máy ảnh', { exposure: 0.08, contrast: 0.06, saturation: -0.1, warmth: -0.06, tint: -0.14, fade: 0.05, lo: [0, 0.014, 0.016], hi: [0.018, 0.006, -0.012] }),
+  F('s9', 'S9', 'Máy ảnh', { exposure: 0.1, contrast: 0.12, saturation: 0.03, warmth: 0.14, tint: 0.1, lo: [0.004, 0, 0.012], hi: [0.012, 0.002, -0.006] }),
+  F('z6', 'Z6', 'Máy ảnh', { exposure: 0.05, contrast: 0.2, saturation: 0.12, warmth: 0.1, tint: -0.08 }),
+  F('zv10', 'ZV-10', 'Máy ảnh', { exposure: 0.16, contrast: 0.04, saturation: 0.02, warmth: -0.12, tint: 0.16, hi: [0.006, 0, 0.01] }),
+  F('lx10', 'LX10', 'Máy ảnh', { exposure: 0.14, contrast: 0.26, saturation: 0.16, warmth: -0.2, tint: 0.1, lo: [0, 0.004, 0.024], hi: [0.01, 0.008, 0.012] }),
+  F('pocket', 'Pocket', 'Máy ảnh', { exposure: 0.08, contrast: -0.1, saturation: -0.06, warmth: 0.08, fade: 0.05, lo: [-0.004, 0.006, 0.02], hi: [0.016, 0.006, -0.01] }),
+  F('cam-portrait', 'Máy chân dung', 'Máy ảnh', { exposure: 0.14, contrast: 0.02, saturation: -0.05, warmth: 0.12, tint: 0.14, hi: [0.012, 0.002, 0] }),
+  F('cam-neutral', 'Trung tính', 'Máy ảnh', { exposure: 0.05, contrast: -0.12, saturation: -0.16, fade: 0.02 }),
+  F('cam-cool', 'Tông lạnh', 'Máy ảnh', { exposure: 0.12, contrast: 0.08, saturation: -0.14, warmth: -0.32, lo: [-0.008, 0.006, 0.026] }),
+  F('cam-retro', 'Retro', 'Máy ảnh', { exposure: 0.02, contrast: 0.1, saturation: -0.14, warmth: 0.34, tint: -0.06, fade: 0.09, lo: [0.018, 0.012, 0.004], hi: [0.02, 0.012, -0.03] }),
+  F('street', 'Đường phố', 'Máy ảnh', { exposure: -0.04, contrast: 0.26, saturation: -0.26, warmth: 0.12, lo: [-0.004, 0.006, 0.012], hi: [0.014, 0.008, -0.012] }),
+  F('lowkey', 'Tông tối', 'Máy ảnh', { exposure: -0.18, contrast: 0.24, saturation: -0.16, warmth: 0.14, fade: 0.02, lo: [-0.006, 0.004, 0.016] }),
   F('milk', 'Sữa', 'Chân dung', { exposure: 0.22, contrast: -0.18, saturation: -0.12, fade: 0.04, hi: [0.01, 0, 0.01] }),
   F('peach', 'Đào', 'Chân dung', { exposure: 0.14, contrast: -0.08, saturation: 0.05, warmth: 0.15, hi: [0.03, 0, 0.008] }),
   F('rose', 'Hồng phấn', 'Chân dung', { exposure: 0.16, contrast: -0.06, saturation: -0.05, tint: 0.35, hi: [0.02, 0, 0.012] }),
@@ -165,6 +178,18 @@ export const LOOKS = [
   L('doll', 'Búp bê', { smooth: 0.75, brighten: 0.45, slim: 0.4, eyes: 0.5, lens: 0.45, lip: 0.5, blush: 0.55, lash: 0.6, chin: -0.2 }, { lip: '#e8879a', blush: '#f0727f', lens: '#8a8f98' }, 'rose'),
   L('latte', 'Latte', { smooth: 0.55, dark: 0.4, slim: 0.25, lip: 0.55, shadow: 0.5, contour: 0.4, brow: 0.4, blush: 0.25 }, { lip: '#b5524a', shadow: '#a8584a', blush: '#d9776a' }, 'latte'),
   L('vintage', 'Cổ điển', { smooth: 0.5, dark: 0.35, lip: 0.85, liner: 0.6, lash: 0.4, brow: 0.4, grain: 0.35 }, { lip: '#a3172e' }, 'film'),
+  // Portrait presets in the manner of the ReLens app: beauty, makeup and color together.
+  L('cali', 'California', { smooth: 0.5, dark: 0.4, slim: 0.2, lip: 0.45, blush: 0.5, contour: 0.35, glow: 0.5, brow: 0.35, lash: 0.3 }, { lip: '#d9705f', blush: '#d9776a' }, 'honey'),
+  L('model', 'Siêu mẫu', { smooth: 0.4, dark: 0.4, slim: 0.3, jaw: 0.2, eyes: 0.1, lip: 0.5, contour: 0.6, brow: 0.45, shadow: 0.3, lash: 0.35 }, { lip: '#b5524a', shadow: '#a8584a' }, 's9'),
+  L('italy', 'Nước Ý', { smooth: 0.45, dark: 0.4, slim: 0.2, lip: 0.7, liner: 0.4, lash: 0.4, blush: 0.3, contour: 0.4, brow: 0.45, grain: 0.15 }, { lip: '#a3172e', blush: '#d9776a' }, 'cam-retro'),
+  L('bold', 'Lai Tây', { smooth: 0.55, dark: 0.5, slim: 0.3, eyes: 0.3, nose: 0.2, lip: 0.65, shadow: 0.6, liner: 0.6, lash: 0.7, lens: 0.35, contour: 0.55, brow: 0.5, glow: 0.35 }, { lip: '#b5524a', shadow: '#8c5a6e', lens: '#8a8f98' }, 'z6'),
+  L('euro', 'Âu nhẹ', { smooth: 0.5, brighten: 0.2, dark: 0.45, slim: 0.25, eyes: 0.2, lip: 0.5, shadow: 0.35, lash: 0.45, contour: 0.4, brow: 0.35, blush: 0.25 }, { lip: '#c47a70', shadow: '#c98a6a', blush: '#d9776a' }, 'pocket'),
+  L('usretro', 'Mỹ retro', { smooth: 0.35, dark: 0.35, lip: 0.75, liner: 0.5, lash: 0.4, brow: 0.4, contour: 0.3, grain: 0.4, vignette: 0.2 }, { lip: '#a3172e' }, 'cam-retro'),
+  L('gilded', 'Da mật ong', { smooth: 0.45, dark: 0.4, slim: 0.2, lip: 0.45, contour: 0.45, glow: 0.6, brow: 0.4, exposure: -0.06, warmth: 0.22 }, { lip: '#b5524a' }, 'cam-portrait'),
+  L('young', 'Trẻ trung', { smooth: 0.65, brighten: 0.35, dark: 0.6, slim: 0.2, eyes: 0.35, lip: 0.4, blush: 0.5, eyeLight: 0.35 }, { lip: '#e8879a', blush: '#f2a0b0' }, 'zv10'),
+  L('dewy', 'Da căng nước', { smooth: 0.6, brighten: 0.4, dark: 0.5, slim: 0.25, eyes: 0.2, lip: 0.4, blush: 0.25, glow: 0.7, eyeLight: 0.25 }, { lip: '#e0566a', blush: '#f2a0b0' }, 'glass'),
+  L('champagne', 'Champagne', { smooth: 0.6, brighten: 0.25, dark: 0.5, slim: 0.3, eyes: 0.25, lip: 0.55, shadow: 0.5, lash: 0.6, liner: 0.35, blush: 0.3, glow: 0.6, contour: 0.3 }, { lip: '#c47a70', shadow: '#c98a6a', blush: '#f59a86' }, 'cam-portrait'),
+  L('pure', 'Trong veo', { smooth: 0.6, brighten: 0.4, dark: 0.5, slim: 0.2, eyes: 0.25, lip: 0.3, blush: 0.3, lash: 0.25 }, { lip: '#e8879a', blush: '#f2a0b0' }, 'cam-cool'),
   M('m-daily', 'Hằng ngày', { smooth: 0.3, dark: 0.4, matte: 0.35, brow: 0.25, jaw: -0.15 }),
   M('m-sharp', 'Lịch lãm', { smooth: 0.35, dark: 0.45, matte: 0.45, brow: 0.45, contour: 0.5, jaw: -0.35, chin: 0.25, shave: 0.6, sharpen: 0.25, contrast: 0.12 }),
   M('m-idol', 'Hàn Quốc', { smooth: 0.6, brighten: 0.35, dark: 0.55, matte: 0.3, slim: 0.25, brow: 0.35, lip: 0.35, shave: 0.7, eyeLight: 0.3 }, { lip: '#c47a70' }, 'milk'),
@@ -173,6 +198,9 @@ export const LOOKS = [
   M('m-gentle', 'Ria quý ông', { smooth: 0.3, dark: 0.4, matte: 0.35, brow: 0.4, goatee: 0.7, shave: 0, contour: 0.35, jaw: -0.2 }),
   M('m-cine', 'Điện ảnh', { smooth: 0.25, dark: 0.35, matte: 0.4, brow: 0.4, contour: 0.5, jaw: -0.3, chin: 0.2, sharpen: 0.3 }, {}, 'cine'),
   M('m-mono', 'Đen trắng', { smooth: 0.2, dark: 0.3, brow: 0.4, contour: 0.45, jaw: -0.3, sharpen: 0.35, grain: 0.25 }, {}, 'mono'),
+  M('m-salt', 'Lạnh lùng', { smooth: 0.45, brighten: 0.25, dark: 0.55, matte: 0.45, brow: 0.35, contour: 0.3, shave: 0.6, jaw: -0.1 }, { lip: '#c47a70' }, 'cam-cool'),
+  M('m-street', 'Đường phố', { smooth: 0.2, dark: 0.35, matte: 0.4, brow: 0.35, contour: 0.4, jaw: -0.2, sharpen: 0.3, grain: 0.2 }, {}, 'street'),
+  M('m-retro', 'Mỹ retro', { smooth: 0.25, dark: 0.35, matte: 0.3, brow: 0.4, contour: 0.35, jaw: -0.2, grain: 0.4, vignette: 0.2 }, {}, 'cam-retro'),
 ];
 
 export const SCENES = [['none', 'Nền gốc'], ['#ffffff', '#ffffff'], ['#f3d9e2', '#f3d9e2'], ['#cfe3f5', '#cfe3f5'], ['#2a5fb8', '#2a5fb8'], ['#1d1d22', '#1d1d22'], ['#ffd9e6', '#c9d8ff'], ['#ffe7c9', '#f7a7b8'], ['#bfe9e4', '#f6f0d0'], ['#7a5cc0', '#ec6f9c'], ['#f2efe9', '#c9bfb2'], ['#10223f', '#5a7fb5']];

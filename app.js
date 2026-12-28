@@ -15,6 +15,7 @@ const icon = name => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICO
 // `base` is the photo after pixel edits; `edits` is everything drawn on top of it.
 const AUTO = { kind: 'auto', id: 'auto', title: 'Làm đẹp 1 chạm' };
 let autoBases = null; // the photo without and with its blemishes, to switch between
+let first = null; // the photo as it was opened, or null for a draft whose original is still to be read
 let engine, base = null, edits = newEdits(), committed = null, past = [], future = [];
 let tab = 'look', tool = null, before = null, sub = '', thumbs = {}, selected = null;
 let zoom = { k: 1, x: 0, y: 0 }, fit = { w: 1, h: 1 }, busy = 0, comparing = false, saved = true, frame = 0;
@@ -166,10 +167,23 @@ async function goTo(state) {
   keepDraft(); refresh();
 }
 const travel = (from, to) => { if (busy || !from.length) return; to.push(committed); goTo(from.pop()); };
+/** Back to the photo as it was picked, in one step that a single undo takes back. */
+async function backToOriginal() {
+  if (busy) return;
+  const from = committed;
+  try {
+    if (!first) await working('Đang mở ảnh gốc', async () => { await setBase(await decode(original), { turns: [] }); first = base; makeThumbs(); });
+  } catch (error) { console.error(error); toast('Chưa mở lại được ảnh gốc. Hãy thử lại.'); return; }
+  past.push(from); if (past.length > 40) past.shift();
+  future = []; await goTo({ edits: { ...newEdits(), who: from.edits.who }, base: first });
+  toast('Đã về ảnh gốc. Bấm hoàn tác nếu muốn lấy lại.');
+}
+const untouched = () => base === first && !edits.auto && edits.filter === 'none' && edits.look === 'none' && !edits.mesh && !edits.objects.length && edits.frame === 'none' && KEYS.every(k => !edits.v[k]);
 function buttons() {
+  $('reset').disabled = untouched();
   $('undo').disabled = !past.length; $('redo').disabled = !future.length;
   $('auto').hidden = !!tool; $('who').hidden = !!tool || !face(); $('whoName').textContent = edits.who === 'm' ? 'Nam' : 'Nữ';
-  $('undo').hidden = $('redo').hidden = !!tool?.preview; $('compare').hidden = !!tool?.preview;
+  $('undo').hidden = $('redo').hidden = $('reset').hidden = !!tool?.preview; $('compare').hidden = !!tool?.preview;
 }
 const toBlob = (canvas, quality = 0.97, type = 'image/jpeg') => new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(new Error('blob')), type, quality));
 async function decode(blob) {
@@ -597,7 +611,7 @@ async function openPhoto(source, { restored, jump, kept, shot } = {}) {
       originalLost = !!kept?.lost;
       original = restored ? kept?.original ?? null : source instanceof HTMLCanvasElement ? null : await unpacked(source);
       await setBase(canvas, { turns: restored ? kept?.turns ?? [] : [] });
-      edits = shot ? { ...newEdits(), ...shot } : upgraded(restored); fromCamera = !!shot; past = []; future = []; autoBases = null; tool = null; selected = null; keepDraft.base = keepDraft.original = null; committed = { edits, base }; saved = !restored;
+      edits = shot ? { ...newEdits(), ...shot } : upgraded(restored); fromCamera = !!shot; past = []; future = []; autoBases = null; tool = null; selected = null; first = restored && original ? null : base; keepDraft.base = keepDraft.original = null; committed = { edits, base }; saved = !restored;
       if (edits.v.hair || edits.v.bgBlur || edits.v.bgMix) base.scene = engine.setScene(await segment(engine.small));
       makeThumbs();
     });
@@ -734,6 +748,7 @@ $('resume').onclick = async () => { const [photo, last, file, turns] = await Pro
 $('file').onchange = $('camera').onchange = e => { const [f] = e.target.files; e.target.value = ''; if (f) openPhoto(f, { jump }); };
 $('who').onclick = switchWho;
 for (const b of document.querySelectorAll('#ask [data-who]')) b.onclick = () => $('ask').close(b.dataset.who);
+$('reset').onclick = backToOriginal;
 $('undo').onclick = () => travel(past, future);
 $('redo').onclick = () => travel(future, past);
 $('cancel').onclick = cancelTool; $('accept').onclick = acceptTool;
