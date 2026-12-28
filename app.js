@@ -649,7 +649,7 @@ async function exported() {
   };
   if (goal === 'social') return attempt(forNetwork(finished, shape, crisp, faces), 0.9);
   if (goal !== 'new') for (const side of [4096, 3264, PHOTO_SIDE]) {
-    try { return { ...await attempt(await fromOriginal(goal === 'ultra', side), 0.98), less: side < 4096 }; }
+    try { const made = await attempt(await fromOriginal(goal === 'ultra', side), 0.98); return { ...made, less: side < 4096 && Math.max(made.w, made.h) >= side - 1 }; }
     catch (error) { console.error(error); await new Promise(r => setTimeout(r, 200)); }
   }
   return { ...await attempt(finished, goal === 'new' ? 0.92 : 0.97), less: goal !== 'new' };

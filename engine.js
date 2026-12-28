@@ -169,6 +169,24 @@ export function resized(source, side) {
   return c;
 }
 
+/** Whether a part of `copy` is empty where the same photo in `small` is not. Some phones hand over a black picture, without an error, when graphics memory runs short. */
+export function blank(copy, small) {
+  const [a, b] = [copy, small].map(from => {
+    const c = newCanvas(64, 64), g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high'; g.drawImage(from, 0, 0, 64, 64);
+    return g.getImageData(0, 0, 64, 64).data;
+  });
+  for (let cell = 0; cell < 64; cell++) {
+    let made = 0, wanted = 0;
+    for (let i = 0; i < 64; i++) {
+      const at = 4 * (((cell >> 3) * 8 + (i >> 3)) * 64 + (cell & 7) * 8 + (i & 7));
+      for (let k = 0; k < 3; k++) { made += a[at + k]; wanted += b[at + k]; }
+    }
+    if (!made && wanted > 64 * 3 * 4) return true;
+  }
+  return false;
+}
+
 export class Engine {
   constructor(canvas) {
     this.canvas = canvas;
@@ -331,10 +349,10 @@ export class Engine {
   }
 
   /** A 2D copy of the edited photo. */
-  picture(look, side = PHOTO_SIDE) {
+  picture(look, side = PHOTO_SIDE, options) {
     this.render(look, side);
     const c = newCanvas(this.canvas.width, this.canvas.height);
-    c.getContext('2d').drawImage(this.canvas, 0, 0);
+    c.getContext('2d', options).drawImage(this.canvas, 0, 0);
     return c;
   }
 
@@ -342,10 +360,17 @@ export class Engine {
   largePicture(photo, look, [w, h], sent) {
     const own = { photo: this.photo, width: this.width, height: this.height };
     if (this.lost) throw new Error('webgl lost');
+    const small = this.picture(look, 256);
     try {
       if (photo !== own.photo) { this.photo = photo; this.upload(); }
       sent(); Object.assign(this, { width: w, height: h });
-      return this.picture(look, Infinity);
+      for (const willReadFrequently of [false, true]) { // The second time without graphics memory for the copy.
+        const c = this.picture(look, Infinity, { willReadFrequently });
+        if (!this.lost && this.gl.drawingBufferWidth === this.canvas.width && this.gl.drawingBufferHeight === this.canvas.height && !blank(c, small)) return c;
+        console.warn('Empty picture', c.width, c.height);
+        c.width = c.height = this.canvas.width = this.canvas.height = 1;
+      }
+      throw new Error('The large picture came out empty');
     } finally {
       Object.assign(this, own); this.canvas.width = this.canvas.height = 1; // The next draw sets the size again.
       if (photo !== own.photo) this.upload();
