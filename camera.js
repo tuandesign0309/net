@@ -52,6 +52,7 @@ export class Camera {
   show() { this.open = true; this.header(); this.panel(); return this.start(); }
   close() { this.open = false; this.stop(); }
   stop() {
+    this.next = false;
     clearInterval(this.count); this.count = null; $('camCount').hidden = true;
     this.run = (this.run ?? 0) + 1; this.stream?.getTracks().forEach(t => t.stop()); this.stream = null; this.video.srcObject = null;
   }
@@ -240,7 +241,7 @@ export class Camera {
     this.count = setInterval(() => { left--; if (left) { $('camCount').textContent = left; return; } clearInterval(this.count); this.count = null; $('camCount').hidden = true; this.shoot(); }, 1000);
   }
   async shoot() {
-    if (this.shooting) return;
+    if (this.shooting) { this.next = true; return; } // A quick second tap waits its turn.
     if (this.full()) { $('camHint').textContent = 'Đang lưu ảnh, bạn chờ một chút'; $('camHint').hidden = false; clearTimeout(this.waitTimer); this.waitTimer = setTimeout(() => { $('camHint').hidden = true; }, 1500); return; }
     this.shooting = true;
     const { flash, facing, track } = this, torch = flash && facing !== 'user' && this.can.torch, screen = flash && !torch, light = on => track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {});
@@ -254,6 +255,7 @@ export class Camera {
       this.onShot(canvas, edits, small);
       if (!screen) { $('camFlash').hidden = false; await sleep(70); }
     } finally { $('camFlash').hidden = true; this.shooting = false; if (torch) light(false); }
+    if (this.next) { this.next = false; if (this.stream) this.shoot(); }
   }
 
   header() {
