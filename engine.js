@@ -338,11 +338,18 @@ export class Engine {
     return c;
   }
 
-  /** Draws once from a larger copy of the same photo. */
-  largePicture(photo, look) {
+  /** Draws once from another copy of the same photo, `w` x `h` pixels large. `sent` is called when that copy is no longer needed. */
+  largePicture(photo, look, [w, h], sent) {
     const own = { photo: this.photo, width: this.width, height: this.height };
-    try { Object.assign(this, { photo, width: photo.width, height: photo.height }); this.upload(); return this.picture(look, Infinity); }
-    finally { Object.assign(this, own); this.upload(); }
+    if (this.lost) throw new Error('webgl lost');
+    try {
+      if (photo !== own.photo) { this.photo = photo; this.upload(); }
+      sent(); Object.assign(this, { width: w, height: h });
+      return this.picture(look, Infinity);
+    } finally {
+      Object.assign(this, own); this.canvas.width = this.canvas.height = 1; // The next draw sets the size again.
+      if (photo !== own.photo) this.upload();
+    }
   }
 
   /** Square crop around the first face. */

@@ -120,9 +120,13 @@ export function atFullSize(full, before, now) {
   const soft = document.createElement('canvas'); soft.width = mask.width; soft.height = mask.height;
   const sg = soft.getContext('2d');
   for (let pass = 0; pass < 2; pass++) for (let r = pass ? 1 : 3, dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (dx * dx + dy * dy <= r * r + 1) { sg.globalAlpha = pass ? 1 : 0.35; sg.drawImage(mask, dx, dy); }
-  const patch = scaled(now, full.width, full.height), pg = patch.getContext('2d');
-  pg.globalCompositeOperation = 'destination-in'; pg.drawImage(soft, 0, 0, full.width, full.height);
-  full.getContext('2d').drawImage(patch, 0, 0);
+  // In strips, so there is never a second full-size canvas.
+  const patch = document.createElement('canvas'), pg = patch.getContext('2d'), fg = full.getContext('2d'), W = full.width, H = full.height, strip = 512;
+  for (let y = 0; y < H; y += strip) {
+    patch.width = W; patch.height = Math.min(strip, H - y); pg.imageSmoothingQuality = 'high';
+    pg.drawImage(now, 0, -y, W, H); pg.globalCompositeOperation = 'destination-in'; pg.drawImage(soft, 0, -y, W, H);
+    fg.drawImage(patch, 0, y);
+  }
   patch.width = patch.height = 0;
   return full;
 }

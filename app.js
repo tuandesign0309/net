@@ -55,6 +55,13 @@ const store = (() => {
   };
   return { get: k => run('readonly', s => s.get(k)), set: (k, v) => run('readwrite', s => s.put(v, k)), clear: () => run('readwrite', s => s.clear()) };
 })();
+// Files are kept as plain bytes. iOS hands over a picked photo as a temporary file, and a stored link to
+// that file stops working once iOS clears it, so a reopened draft could no longer read its original.
+const packed = async blob => blob && { bytes: await blob.arrayBuffer(), type: blob.type };
+/** Also reads drafts saved as files before. Gives null when the file behind one is gone. */
+async function unpacked(kept) {
+  try { return kept ? new Blob([kept instanceof Blob ? await kept.arrayBuffer() : kept.bytes], { type: kept.type }) : null; } catch (error) { console.error(error); return null; }
+}
 /** Drafts from the first version kept flat values. */
 function upgraded(old) {
   const e = newEdits();
@@ -71,7 +78,7 @@ function keepDraft() {
   draftTimer = setTimeout(async () => {
     if (!base) return;
     const { edits: e, base: b } = committed;
-    if (keepDraft.base !== b) { keepDraft.base = b; await store.set('photo', await b.blob); await store.set('turns', b.turns); if (keepDraft.original !== original) { keepDraft.original = original; await store.set('original', original); } }
+    if (keepDraft.base !== b) { keepDraft.base = b; await store.set('photo', await packed(await b.blob)); await store.set('turns', b.turns); if (keepDraft.original !== original) { keepDraft.original = original; await store.set('original', await packed(original)); } }
     await store.set('edits', e);
     if (!busy && !tool && engine.photo) { const t = flat(200).toDataURL('image/jpeg', 0.7); draw(); await store.set('thumb', t); }
   }, 500);
@@ -519,6 +526,7 @@ function openCamera() {
   camera ??= new Camera({ ui: { el, button, slider, row }, onShot: (canvas, shot) => openPhoto(canvas, { shot }), onClose: goHome, onPick: () => { goHome(); choose(null); }, onNative: () => { goHome(); jump = null; $('camera').click(); } });
   show('cam'); camera.show();
 }
+let originalLost = false; // a draft from before whose original can no longer be read
 let original = null; // the file as it was picked, for exports larger than the working copy
 async function openPhoto(source, { restored, jump, kept, shot } = {}) {
   if (busy) return;
@@ -527,7 +535,8 @@ async function openPhoto(source, { restored, jump, kept, shot } = {}) {
       const canvas = source instanceof HTMLCanvasElement ? resized(source, PHOTO_SIDE) : await decode(source);
       engine ??= new Engine($('view'));
       engine.onRestore = draw;
-      original = restored ? kept?.original ?? null : source instanceof HTMLCanvasElement ? null : source;
+      originalLost = !!kept?.lost;
+      original = restored ? kept?.original ?? null : source instanceof HTMLCanvasElement ? null : await unpacked(source);
       await setBase(canvas, { turns: restored ? kept?.turns ?? [] : [] });
       edits = shot ? { ...newEdits(), ...shot } : upgraded(restored); fromCamera = !!shot; past = []; future = []; autoBases = null; tool = null; selected = null; keepDraft.base = keepDraft.original = null; committed = { edits, base }; saved = !restored;
       if (edits.v.hair || edits.v.bgBlur || edits.v.bgMix) base.scene = engine.setScene(await segment(engine.small));
@@ -575,10 +584,9 @@ async function goHome() {
 function finish(canvas, from) {
   doneFrom = from;
   return working('Đang tạo ảnh', async () => {
-    finished = canvas();
-    if (from !== 'editor' && goal === 'orig') goal = 'new'; // A collage has no original.
+    const next = canvas(); if (finished) empty(finished); finished = next;
     $('another').textContent = fromCamera ? 'Chụp tiếp' : 'Chỉnh ảnh khác'; await makeResult(); show('done'); saved = true;
-  }).catch(error => { console.error(error); toast('Không tạo được ảnh. Hãy đóng bớt ứng dụng rồi thử lại.'); draw(); });
+  }).catch(error => { console.error(error); toast(`Không tạo được ảnh. Bạn hãy chụp lại dòng này gửi mình: ${error?.name ?? ''} ${error?.message ?? ''}`.slice(0, 200)); draw(); });
 }
 
 // ---- What to save: how large, in which format, or a copy made for one network.
@@ -586,37 +594,53 @@ const GOALS = { ultra: 'Lớn và nét nhất.', new: 'Nhẹ, dễ gửi.', orig
 let finished = null, goal = 'new', format = 'jpeg', network = NETWORKS[0], shape = NETWORKS[0][1], crisp = 0.5, order = 0;
 try { const last = JSON.parse(localStorage.getItem('export')); if (GOALS[last.goal] !== undefined) goal = last.goal; if (last.format === 'png') format = 'png'; } catch { /* First time, or storage is off. */ }
 
+// iOS gives a page little memory for pictures and frees dropped canvases late, so each one is emptied when done with.
+const empty = c => { if (c && c !== engine.photo) c.width = c.height = 0; };
+/** The original file with the same turns, crops and retouched spots as the working copy, or null if that cannot be made. */
+async function largeOriginal(side) {
+  if (!original) return null;
+  const file = await createImageBitmap(original, { imageOrientation: 'from-image' }), made = [], make = c => { made.push(c); return c; };
+  try {
+    const long = Math.max(file.width, file.height);
+    if (long <= PHOTO_SIDE) return null;
+    // The same turns on the working size show which spots were retouched.
+    let before = make(resized(file, PHOTO_SIDE)), full = make(scaled(file, ...fitting(file.width, file.height, Math.min(long, side)))); file.close();
+    for (const t of base.turns) {
+      const a = make(turn(before, t)), b = make(turn(full, t)); empty(before); empty(full);
+      before = make(resized(a, PHOTO_SIDE)); empty(a); full = b;
+    }
+    if (before.width !== engine.width || before.height !== engine.height || Math.max(full.width, full.height) <= PHOTO_SIDE) return null;
+    atFullSize(full, before, engine.photo); made.splice(made.indexOf(full), 1);
+    return full;
+  } finally { file.close(); made.forEach(empty); }
+}
 /** The edited photo drawn again from the original file, so detail lost in the working copy comes back. */
-async function fromOriginal(enlarge) {
-  if (doneFrom !== 'editor') return enlarge ? scaled(finished, ...fitting(finished.width, finished.height, 2 * Math.max(finished.width, finished.height))) : finished;
-  let full = engine.photo, own = [full.width, full.height];
-  if (original) {
-    const file = await createImageBitmap(original, { imageOrientation: 'from-image' }), long = Math.max(file.width, file.height);
-    try {
-      own = [file.width, file.height];
-      if (long > PHOTO_SIDE) {
-        // The same turns on the working size show which spots were retouched.
-        let before = resized(file, PHOTO_SIDE); full = scaled(file, ...fitting(file.width, file.height, long));
-        for (const t of base.turns) { before = resized(turn(before, t), PHOTO_SIDE); full = turn(full, t); }
-        if (before.width !== engine.width || before.height !== engine.height) full = engine.photo; else full = atFullSize(full, before, engine.photo);
-        full = scaled(full, ...fitting(full.width, full.height, Math.max(full.width, full.height)));
-      }
-    } finally { file.close(); }
-  }
-  const long = Math.max(full.width, full.height), target = fitting(full.width, full.height, enlarge ? Math.min(4096, 2 * long) : long);
-  if (target[0] > full.width) full = scaled(full, ...target);
-  const c = full === engine.photo ? engine.picture(effective(edits), Infinity) : engine.largePicture(full, effective(edits));
+async function fromOriginal(enlarge, side) {
+  let full = null;
+  try { full = await largeOriginal(side); } catch (error) { console.error(error); } // Unreadable or too large: the working copy still does.
+  const from = full ?? engine.photo, long = Math.max(from.width, from.height), size = fitting(from.width, from.height, Math.min(side, enlarge ? 2 * long : long));
+  const c = engine.largePicture(from, effective(edits), size, () => empty(full));
   drawObjects(c.getContext('2d'), c.width, c.height, edits.objects, edits.frame);
-  return c;
+  return enlarge ? sharpened(c, 0.9) : c;
+}
+/** Makes the file, one size down each time the phone cannot manage it. */
+async function exported() {
+  const type = `image/${format}`, faces = engine.faces, attempt = async (canvas, quality) => {
+    try { return { blob: await toBlob(canvas, quality, type), w: canvas.width, h: canvas.height }; } finally { if (canvas !== finished) empty(canvas); }
+  };
+  if (goal === 'social') return attempt(forNetwork(finished, shape, crisp, faces), 0.9);
+  if (goal !== 'new') for (const side of [4096, 3264, PHOTO_SIDE]) {
+    try { return { ...await attempt(await fromOriginal(goal === 'ultra', side), 0.98), less: side < 4096 }; }
+    catch (error) { console.error(error); await new Promise(r => setTimeout(r, 200)); }
+  }
+  return { ...await attempt(finished, goal === 'new' ? 0.92 : 0.97), less: goal !== 'new' };
 }
 async function makeResult() {
-  const turn = ++order, faces = doneFrom === 'editor' ? engine.faces : [];
-  const canvas = goal === 'social' ? forNetwork(finished, shape, crisp, faces) : goal === 'new' ? finished : goal === 'orig' ? await fromOriginal(false) : sharpened(await fromOriginal(true), 0.9);
-  const blob = await toBlob(canvas, goal === 'social' ? 0.9 : goal === 'new' ? 0.92 : 0.98, `image/${format}`);
+  const turn = ++order, { blob, w, h, less } = await exported();
   if (turn !== order) return; // Another choice was made while this one was being made.
   resultBlob = blob; URL.revokeObjectURL(resultURL); $('result').src = resultURL = URL.createObjectURL(blob); $('saveError').textContent = '';
-  const size = `${canvas.width} × ${canvas.height}, ${(blob.size / 1e6).toLocaleString('vi', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} MB`;
-  $('saveNote').textContent = `${size}. ${goal !== 'social' ? GOALS[goal] : network[0] === 'Facebook' ? 'Trong app Facebook, nhớ bật tải ảnh lên ở chất lượng HD.' : `Đã chỉnh cỡ và độ nét cho ${network[0]}.`}`;
+  const size = `${w} × ${h}, ${(blob.size / 1e6).toLocaleString('vi', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} MB`;
+  $('saveNote').textContent = `${size}. ${goal === 'orig' && originalLost ? 'Bản nháp cũ này không còn ảnh gốc nên lưu ở cỡ đang chỉnh.' : less ? 'Máy không đủ bộ nhớ nên cỡ ảnh đã giảm bớt.' : goal !== 'social' ? GOALS[goal] : network[0] === 'Facebook' ? 'Trong app Facebook, nhớ bật tải ảnh lên ở chất lượng HD.' : `Đã chỉnh cỡ và độ nét cho ${network[0]}.`}`;
   exportChoices();
   try { localStorage.setItem('export', JSON.stringify({ goal, format })); } catch { /* Not kept. */ }
 }
@@ -624,7 +648,6 @@ const remake = () => working('Đang tạo ảnh', makeResult).catch(error => { c
 function exportChoices() {
   for (const b of document.querySelectorAll('[data-goal]')) b.setAttribute('aria-pressed', b.dataset.goal === goal);
   for (const b of document.querySelectorAll('[data-format]')) b.setAttribute('aria-pressed', b.dataset.format === format);
-  document.querySelector('[data-goal=orig]').disabled = doneFrom !== 'editor';
   $('socialTools').hidden = goal !== 'social';
   if (goal !== 'social') return;
   const s = slider('Độ nét', crisp, false, v => { crisp = v; }, remake); s.prepend(el('span', '', 'Độ nét'));
@@ -648,7 +671,7 @@ $('auto').innerHTML = `${icon('spark')}1 chạm`; $('auto').setAttribute('aria-l
 $('dockEdit').onclick = () => $('home').scrollTo({ top: 0, behavior: 'smooth' });
 $('dockCamera').onclick = openCamera;
 $('dockCollage').onclick = () => $('files').click();
-$('resume').onclick = async () => { const [photo, last, original, turns] = await Promise.all(['photo', 'edits', 'original', 'turns'].map(store.get)); if (photo) openPhoto(photo, { restored: last ?? newEdits(), kept: { original, turns } }); else $('resume').hidden = true; };
+$('resume').onclick = async () => { const [photo, last, file, turns] = await Promise.all([store.get('photo').then(unpacked), store.get('edits'), store.get('original'), store.get('turns')]), original = await unpacked(file); if (photo) openPhoto(photo, { restored: last ?? newEdits(), kept: { original, turns, lost: !!file && !original } }); else $('resume').hidden = true; };
 $('file').onchange = $('camera').onchange = e => { const [f] = e.target.files; e.target.value = ''; if (f) openPhoto(f, { jump }); };
 $('who').onclick = switchWho;
 for (const b of document.querySelectorAll('#ask [data-who]')) b.onclick = () => $('ask').close(b.dataset.who);
