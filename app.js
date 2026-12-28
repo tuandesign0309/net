@@ -2,6 +2,7 @@ import { Engine, effective, resized, PHOTO_SIDE } from './engine.js';
 import { TABS, FILTERS, LOOKS, SCENES, STICKERS, FONTS, INKS, FRAMES, ICONS, KEYS, newEdits } from './data.js';
 import { detectFaces, segment, prepare, onProgress } from './detector.js';
 import { analyse, PARTS } from './auto.js';
+import { NETWORKS, forNetwork, fitting, scaled, sharpened, atFullSize } from './export.js';
 import * as ops from './ops.js';
 import { drawObjects, corners, hit } from './overlay.js';
 import { Collage, RATIOS } from './collage.js';
@@ -69,7 +70,7 @@ function keepDraft() {
   draftTimer = setTimeout(async () => {
     if (!base) return;
     const { edits: e, base: b } = committed;
-    if (keepDraft.base !== b) { keepDraft.base = b; await store.set('photo', await b.blob); }
+    if (keepDraft.base !== b) { keepDraft.base = b; await store.set('photo', await b.blob); await store.set('turns', b.turns); if (keepDraft.original !== original) { keepDraft.original = original; await store.set('original', original); } }
     await store.set('edits', e);
     if (!busy && !tool && engine.photo) { const t = flat(200).toDataURL('image/jpeg', 0.7); draw(); await store.set('thumb', t); }
   }, 500);
@@ -119,7 +120,6 @@ const mine = d => !d.who || d.id === 'none' || d.who === edits.who;
 const tabs = () => TABS.filter(mine);
 function makeThumbs() {
   thumbs = {};
-  for (const f of FILTERS) thumbs['f' + f.id] = engine.thumbnail(effective({ ...newEdits(), filter: f.id }));
   for (const l of LOOKS) if (mine(l)) thumbs['l' + l.id] = engine.thumbnail(effective({ ...newEdits(), look: l.id }));
 }
 
@@ -143,14 +143,14 @@ function buttons() {
   $('auto').hidden = !!tool; $('who').hidden = !!tool || !face(); $('whoName').textContent = edits.who === 'm' ? 'Nam' : 'Nữ';
   $('undo').hidden = $('redo').hidden = !!tool?.preview; $('compare').hidden = !!tool?.preview;
 }
-const toBlob = canvas => new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(new Error('blob')), 'image/jpeg', 0.97));
+const toBlob = (canvas, quality = 0.97, type = 'image/jpeg') => new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(new Error('blob')), type, quality));
 async function decode(blob) {
   const b = await createImageBitmap(blob, { imageOrientation: 'from-image' });
   try { return resized(b, PHOTO_SIDE); } finally { b.close(); }
 }
 /** Replaces the photo. With no `keep`, faces are found again. */
 async function setBase(canvas, keep = {}) {
-  const next = { blob: toBlob(canvas), faces: keep.faces, scene: keep.scene ?? null, origin: keep.origin ?? resized(canvas, 1400) };
+  const next = { blob: toBlob(canvas), faces: keep.faces, scene: keep.scene ?? null, origin: keep.origin ?? resized(canvas, 1400), turns: keep.turns ?? base?.turns ?? [] };
   next.faces = await engine.setPhoto(canvas, { ...next, detect: findFaces });
   base = next;
 }
@@ -162,7 +162,7 @@ async function findFaces(canvas) {
 const face = () => engine.faces.length > 0;
 function refresh() { buttons(); renderPanel(); draw(); }
 function renderPanel() {
-  $('tabs').hidden = !!tool; $('confirm').hidden = !tool;
+  $('tabs').hidden = !!tool; $('confirm').hidden = !tool; $('slot').classList.toggle('tall', !tool && tab === 'filter');
   if (tool) { $('toolTitle').textContent = tool.title; $('slot').replaceChildren(...panels[tool.kind](tool)); hint(tool.hint ?? ''); return; }
   hint('');
   $('tabs').replaceChildren(...tabs().map(t => button('', t.title, () => { tab = t.id; renderPanel(); }, tab === t.id)));
@@ -194,14 +194,16 @@ function looks() {
   return [edits.look === 'none' ? el('p', 'note', 'Chạm một kiểu để áp dụng') : slider('Độ mạnh', edits.lookStrength, false, v => change({ lookStrength: v })),
     row('cards', ...LOOKS.filter(mine).map(l => thumbCard('l' + l.id, l.title, edits.look === l.id, () => { change({ look: l.id }); commit(); renderPanel(); })))];
 }
+const GROUPS = [...new Set(FILTERS.map(f => f.group).filter(Boolean))];
+let group = GROUPS[0];
 function filters() {
-  let group = '';
-  const cards = FILTERS.flatMap(f => {
-    const card = thumbCard('f' + f.id, f.title, edits.filter === f.id, () => { change({ filter: f.id }); commit(); renderPanel(); });
-    if (!f.group || f.group === group) return [card];
-    group = f.group; return [el('span', 'group', group), card];
-  });
-  return [edits.filter === 'none' ? el('p', 'note', 'Chạm một bộ lọc để áp dụng') : slider('Độ đậm', edits.filterStrength, false, v => change({ filterStrength: v })), row('cards', ...cards)];
+  // Previews are made for the open group only, so a long list costs nothing until it is seen.
+  const list = FILTERS.filter(f => !f.group || f.group === group);
+  for (const f of list) if (!thumbs['f' + f.id]) { thumbs['f' + f.id] = engine.thumbnail(effective({ ...newEdits(), filter: f.id })); draw(); }
+  const using = FILTERS.find(f => f.id === edits.filter).group;
+  const cards = row('cards', ...list.map(f => thumbCard('f' + f.id, f.title, edits.filter === f.id, () => { change({ filter: f.id }); commit(); renderPanel(); })));
+  return [edits.filter === 'none' ? el('p', 'note', 'Chạm một bộ lọc để áp dụng') : slider('Độ đậm', edits.filterStrength, false, v => change({ filterStrength: v })), cards,
+    row('chips', ...GROUPS.map(g => button('chip', g + (g === using ? ' •' : ''), () => { group = g; renderPanel(); }, group === g)))];
 }
 
 async function openTool(d) {
@@ -260,18 +262,18 @@ async function cancelTool() {
   tool = null; closeTool();
   if (changed) await goTo(state);
 }
+const turn = (c, t) => t.kind === 'crop' ? ops.cropped(ops.turned(c, t), t.box) : ops.lengthened(c, t);
 async function acceptTool() {
   if (busy) return;
   if (tool.kind === 'crop' || tool.kind === 'legs') {
     const t = tool, idle = t.kind === 'crop' ? !t.quarter && !t.flip && !t.angle && t.box.w > 0.999 && t.box.h > 0.999 : !t.amount;
     if (!idle) await working('Đang xử lý', async () => {
-      const turn = c => t.kind === 'crop' ? ops.cropped(ops.turned(c, t), t.box) : ops.lengthened(c, t);
       const from = { w: engine.width, h: engine.height };
       // Dragged shapes live on the old frame, so they are drawn into the photo first.
       const photo = edits.mesh ? engine.picture({ ...effective(plain), mesh: edits.mesh }) : engine.photo;
-      const next = turn(photo);
+      const next = turn(photo, t);
       tool.preview = null;
-      await setBase(resized(next, PHOTO_SIDE));
+      { const { snap, preview, ...plan } = t; await setBase(resized(next, PHOTO_SIDE), { turns: [...base.turns, plan] }); }
       edits = { ...edits, mesh: null, objects: edits.objects.map(o => moved(o, t, from, next)) };
       if (edits.v.hair || edits.v.bgBlur || edits.v.bgMix) base.scene = engine.setScene(await segment(engine.small));
       makeThumbs();
@@ -494,7 +496,7 @@ const brushes = {
         c.hidden = true;
         const [x, y] = engine.sourceOf(effective(edits), q), canvas = ops.copyOf(engine.photo);
         ops.heal(canvas, x * canvas.width, y * canvas.height, size / r.width * canvas.width);
-        base = { blob: toBlob(canvas), faces: base.faces, scene: base.scene, origin: base.origin };
+        base = { blob: toBlob(canvas), faces: base.faces, scene: base.scene, origin: base.origin, turns: base.turns };
         engine.replacePixels(canvas); commit(); draw();
       },
     };
@@ -511,15 +513,17 @@ const brushes = {
 };
 
 // ---- Opening and closing
-async function openPhoto(source, { restored, jump } = {}) {
+let original = null; // the file as it was picked, for exports larger than the working copy
+async function openPhoto(source, { restored, jump, kept } = {}) {
   if (busy) return;
   try {
     await working('Đang mở ảnh', async () => {
       const canvas = source instanceof HTMLCanvasElement ? resized(source, PHOTO_SIDE) : await decode(source);
       engine ??= new Engine($('view'));
       engine.onRestore = draw;
-      await setBase(canvas);
-      edits = upgraded(restored); past = []; future = []; autoBases = null; tool = null; selected = null; keepDraft.base = null; committed = { edits, base }; saved = !restored;
+      original = restored ? kept?.original ?? null : source instanceof HTMLCanvasElement ? null : source;
+      await setBase(canvas, { turns: restored ? kept?.turns ?? [] : [] });
+      edits = upgraded(restored); past = []; future = []; autoBases = null; tool = null; selected = null; keepDraft.base = keepDraft.original = null; committed = { edits, base }; saved = !restored;
       if (edits.v.hair || edits.v.bgBlur || edits.v.bgMix) base.scene = engine.setScene(await segment(engine.small));
       makeThumbs();
     });
@@ -529,6 +533,7 @@ async function openPhoto(source, { restored, jump } = {}) {
       const who = await askWho();
       if (who !== edits.who) { edits = { ...edits, who }; committed = { edits, base }; await working('Đang chuẩn bị', async () => makeThumbs()); }
     }
+    group = FILTERS.find(f => f.id === edits.filter).group || group;
     tab = TABS.some(t => t.id === jump?.[0]) ? jump[0] : (face() ? 'look' : 'filter');
     show('editor'); resetZoom(); refresh(); keepDraft();
     const d = jump?.[0] === 'auto' ? AUTO : jump?.[1] && tabs().find(t => t.id === tab).tools.find(t => (t.id ?? t.key) === jump[1]);
@@ -564,11 +569,64 @@ async function goHome() {
 function finish(canvas, from) {
   doneFrom = from;
   return working('Đang tạo ảnh', async () => {
-    resultBlob = await toBlob(canvas());
-    URL.revokeObjectURL(resultURL); $('result').src = resultURL = URL.createObjectURL(resultBlob);
-    $('saveError').textContent = ''; show('done'); saved = true;
+    finished = canvas();
+    if (from !== 'editor' && goal === 'orig') goal = 'new'; // A collage has no original.
+    await makeResult(); show('done'); saved = true;
   }).catch(error => { console.error(error); toast('Không tạo được ảnh. Hãy đóng bớt ứng dụng rồi thử lại.'); draw(); });
 }
+
+// ---- What to save: how large, in which format, or a copy made for one network.
+const GOALS = { ultra: 'Lớn và nét nhất.', new: 'Bản mới, gọn nhẹ.', orig: 'Giữ đúng kích thước ảnh gốc.', social: '' };
+let finished = null, goal = 'new', format = 'jpeg', network = NETWORKS[0], shape = NETWORKS[0][1], crisp = 0.5, order = 0;
+try { const last = JSON.parse(localStorage.getItem('export')); if (GOALS[last.goal] !== undefined) goal = last.goal; if (last.format === 'png') format = 'png'; } catch { /* First time, or storage is off. */ }
+
+/** The edited photo drawn again from the original file, so detail lost in the working copy comes back. */
+async function fromOriginal(enlarge) {
+  if (doneFrom !== 'editor') return enlarge ? scaled(finished, ...fitting(finished.width, finished.height, 2 * Math.max(finished.width, finished.height))) : finished;
+  let full = engine.photo, own = [full.width, full.height];
+  if (original) {
+    const file = await createImageBitmap(original, { imageOrientation: 'from-image' }), long = Math.max(file.width, file.height);
+    try {
+      own = [file.width, file.height];
+      if (long > PHOTO_SIDE) {
+        // The same turns on the working size show which spots were retouched.
+        let before = resized(file, PHOTO_SIDE); full = scaled(file, ...fitting(file.width, file.height, long));
+        for (const t of base.turns) { before = resized(turn(before, t), PHOTO_SIDE); full = turn(full, t); }
+        if (before.width !== engine.width || before.height !== engine.height) full = engine.photo; else full = atFullSize(full, before, engine.photo);
+        full = scaled(full, ...fitting(full.width, full.height, Math.max(full.width, full.height)));
+      }
+    } finally { file.close(); }
+  }
+  const long = Math.max(full.width, full.height), target = fitting(full.width, full.height, enlarge ? Math.min(4096, 2 * long) : long);
+  if (target[0] > full.width) full = scaled(full, ...target);
+  const c = full === engine.photo ? engine.picture(effective(edits), Infinity) : engine.largePicture(full, effective(edits));
+  drawObjects(c.getContext('2d'), c.width, c.height, edits.objects, edits.frame);
+  return c;
+}
+async function makeResult() {
+  const turn = ++order, faces = doneFrom === 'editor' ? engine.faces : [];
+  const canvas = goal === 'social' ? forNetwork(finished, shape, crisp, faces) : goal === 'new' ? finished : goal === 'orig' ? await fromOriginal(false) : sharpened(await fromOriginal(true), 0.9);
+  const blob = await toBlob(canvas, goal === 'social' ? 0.9 : goal === 'new' ? 0.92 : 0.98, `image/${format}`);
+  if (turn !== order) return; // Another choice was made while this one was being made.
+  resultBlob = blob; URL.revokeObjectURL(resultURL); $('result').src = resultURL = URL.createObjectURL(blob); $('saveError').textContent = '';
+  const size = `${canvas.width} × ${canvas.height}, ${(blob.size / 1e6).toLocaleString('vi', { maximumFractionDigits: 1, minimumFractionDigits: 1 })} MB`;
+  $('saveNote').textContent = `${size}. ${goal !== 'social' ? GOALS[goal] : network[0] === 'Facebook' ? 'Trong app Facebook, nhớ bật tải ảnh lên ở chất lượng HD.' : `Đã chỉnh cỡ và độ nét cho ${network[0]}.`}`;
+  exportChoices();
+  try { localStorage.setItem('export', JSON.stringify({ goal, format })); } catch { /* Not kept. */ }
+}
+const remake = () => working('Đang tạo ảnh', makeResult).catch(error => { console.error(error); $('saveError').textContent = 'Không tạo được ảnh này. Hãy thử lại hoặc chọn Ảnh mới.'; });
+function exportChoices() {
+  for (const b of document.querySelectorAll('[data-goal]')) b.setAttribute('aria-pressed', b.dataset.goal === goal);
+  for (const b of document.querySelectorAll('[data-format]')) b.setAttribute('aria-pressed', b.dataset.format === format);
+  document.querySelector('[data-goal=orig]').disabled = doneFrom !== 'editor';
+  $('socialTools').hidden = goal !== 'social';
+  if (goal !== 'social') return;
+  const s = slider('Độ nét', crisp, false, v => { crisp = v; }, remake); s.prepend(el('span', '', 'Độ nét'));
+  $('socialTools').replaceChildren(row('chips', ...NETWORKS.map(n => button('chip', n[0], () => { network = n; shape = n[1]; remake(); }, network === n))),
+    row('chips shapes', ...network.slice(1).map(p => button('chip', p[0], () => { shape = p; remake(); }, shape === p))), s);
+}
+for (const b of document.querySelectorAll('[data-goal]')) b.onclick = () => { if (busy || goal === b.dataset.goal) return; goal = b.dataset.goal; remake(); };
+for (const b of document.querySelectorAll('[data-format]')) b.onclick = () => { if (busy || format === b.dataset.format) return; format = b.dataset.format; remake(); };
 
 // ---- Home, header and dialogs
 let jump = null;
@@ -584,7 +642,7 @@ $('auto').innerHTML = `${icon('spark')}1 chạm`; $('auto').setAttribute('aria-l
 $('dockEdit').onclick = () => $('home').scrollTo({ top: 0, behavior: 'smooth' });
 $('dockCamera').onclick = () => { jump = null; $('camera').click(); };
 $('dockCollage').onclick = () => $('files').click();
-$('resume').onclick = async () => { const [photo, last] = await Promise.all([store.get('photo'), store.get('edits')]); if (photo) openPhoto(photo, { restored: last ?? newEdits() }); else $('resume').hidden = true; };
+$('resume').onclick = async () => { const [photo, last, original, turns] = await Promise.all(['photo', 'edits', 'original', 'turns'].map(store.get)); if (photo) openPhoto(photo, { restored: last ?? newEdits(), kept: { original, turns } }); else $('resume').hidden = true; };
 $('file').onchange = $('camera').onchange = e => { const [f] = e.target.files; e.target.value = ''; if (f) openPhoto(f, { jump }); };
 $('who').onclick = switchWho;
 for (const b of document.querySelectorAll('#ask [data-who]')) b.onclick = () => $('ask').close(b.dataset.who);
@@ -598,13 +656,13 @@ $('save').onclick = async () => { if (busy) return; if (tool) await acceptTool()
 $('doneBack').onclick = () => { show(doneFrom); if (doneFrom === 'editor') refresh(); else collage.show(); };
 $('doneHome').onclick = goHome; $('another').onclick = () => { goHome(); choose(null); };
 $('download').onclick = async () => {
-  const name = `xinh-lung-linh-${Date.now()}.jpg`, file = new File([resultBlob], name, { type: 'image/jpeg' });
+  const kind = goal === 'social' ? network[0].toLowerCase() : { ultra: 'ultra', new: 'moi', orig: 'goc' }[goal], name = `xinh-lung-linh-${kind}-${Date.now()}.${format === 'png' ? 'png' : 'jpg'}`, file = new File([resultBlob], name, { type: `image/${format}` });
   if (!downloads && navigator.canShare?.({ files: [file] })) { // On iPhone this sheet offers "Lưu hình ảnh".
     try { await navigator.share({ files: [file] }); } catch (error) { if (error.name !== 'AbortError') $('saveError').textContent = 'Chưa mở được bảng lưu. Bạn hãy giữ vào ảnh để lưu.'; }
     return;
   }
   if (!downloads) { const a = el('a'); a.href = resultURL; a.download = name; a.click(); return; }
-  try { await downloads.save({ filename: `xinh-lung-linh-${Date.now()}.jpg`, data: resultBlob }); $('saveError').textContent = ''; }
+  try { await downloads.save({ filename: name, data: resultBlob }); $('saveError').textContent = ''; }
   catch (error) { console.error(error); $('saveError').textContent = 'Chưa tải được file. Bạn hãy giữ vào ảnh để lưu.'; }
 };
 const compare = on => { if (comparing !== on) { comparing = on; if (!on) $('work').hidden = true; hint(on ? 'Ảnh gốc' : tool?.hint ?? ''); draw(); } };

@@ -325,6 +325,13 @@ export class Engine {
     return c;
   }
 
+  /** Draws once from a larger copy of the same photo. */
+  largePicture(photo, look) {
+    const own = { photo: this.photo, width: this.width, height: this.height };
+    try { Object.assign(this, { photo, width: photo.width, height: photo.height }); this.upload(); return this.picture(look, Infinity); }
+    finally { Object.assign(this, own); this.upload(); }
+  }
+
   /** Square crop around the first face. */
   thumbnail(look) {
     this.render(look, 260);
