@@ -36,7 +36,26 @@ async function working(text, act) {
   try { await new Promise(r => setTimeout(r, 30)); return await act(); }
   finally { stop(); busy--; $('busy').hidden = !!busy === false; }
 }
-const show = id => { for (const m of document.querySelectorAll('main')) m.hidden = m.id !== id; };
+const show = id => { for (const m of document.querySelectorAll('main')) m.hidden = m.id !== id; trackBack(id); };
+
+// ---- Android's Back button steps back inside the app. One extra history entry stands in for "not at home".
+const ANDROID = /Android/i.test(navigator.userAgent);
+let leaving = false;
+function trackBack(id) {
+  if (!ANDROID || window !== window.top) return;
+  if (id !== 'home' && !history.state?.inside) history.pushState({ inside: true }, '');
+  else if (id === 'home' && history.state?.inside && !leaving) { leaving = true; history.back(); }
+}
+addEventListener('popstate', () => {
+  if (leaving) { leaving = false; const id = document.querySelector('main:not([hidden])').id; if (id !== 'home') trackBack(id); return; }
+  if (!ANDROID || !$('home').hidden) return;
+  history.pushState({ inside: true }, ''); // Still inside unless the step below goes home.
+  const box = document.querySelector('dialog[open]');
+  if (box) return box.close();
+  if (busy) return;
+  const id = document.querySelector('main:not([hidden])').id;
+  $({ editor: tool ? 'cancel' : 'close', done: 'doneBack', cam: 'camClose', collage: 'collageClose' }[id]).click();
+});
 
 // ---- Draft: iOS reloads pages that sat in the background, so keep the work on this device.
 const store = (() => {
@@ -685,13 +704,22 @@ $('stay').onclick = () => $('leave').close();
 $('save').onclick = async () => { if (busy) return; if (tool) await acceptTool(); await document.fonts.ready; finish(() => flat(PHOTO_SIDE), 'editor'); };
 $('doneBack').onclick = () => { show(doneFrom); if (doneFrom === 'editor') refresh(); else collage.show(); };
 $('doneHome').onclick = goHome; $('another').onclick = () => { if (fromCamera) return openCamera(); goHome(); choose(null); };
+async function shareFile(file) {
+  try { await navigator.share({ files: [file] }); } catch (error) { if (error.name !== 'AbortError') $('saveError').textContent = 'Chưa mở được bảng chia sẻ. Bạn hãy giữ vào ảnh để lưu.'; }
+}
+function resultFile() {
+  const kind = goal === 'social' ? network[0].toLowerCase() : { ultra: 'ultra', new: 'gon', orig: 'goc' }[goal], name = `xinh-lung-linh-${kind}-${Date.now()}.${format === 'png' ? 'png' : 'jpg'}`;
+  return new File([resultBlob], name, { type: `image/${format}` });
+}
+$('share').onclick = () => shareFile(resultFile());
 $('download').onclick = async () => {
-  const kind = goal === 'social' ? network[0].toLowerCase() : { ultra: 'ultra', new: 'gon', orig: 'goc' }[goal], name = `xinh-lung-linh-${kind}-${Date.now()}.${format === 'png' ? 'png' : 'jpg'}`, file = new File([resultBlob], name, { type: `image/${format}` });
-  if (!downloads && navigator.canShare?.({ files: [file] })) { // On iPhone this sheet offers "Lưu hình ảnh".
-    try { await navigator.share({ files: [file] }); } catch (error) { if (error.name !== 'AbortError') $('saveError').textContent = 'Chưa mở được bảng lưu. Bạn hãy giữ vào ảnh để lưu.'; }
+  const file = resultFile(), { name } = file;
+  if (!downloads && !ANDROID && navigator.canShare?.({ files: [file] })) return shareFile(file); // On iPhone this sheet offers "Lưu hình ảnh".
+  if (!downloads) { // Android's sheet has no "save", so the photo goes straight to the phone.
+    const a = el('a'); a.href = resultURL; a.download = name; a.click();
+    if (ANDROID) toast('Đã lưu vào thư mục Tải xuống. Mở Google Photos hoặc Bộ sưu tập để xem.');
     return;
   }
-  if (!downloads) { const a = el('a'); a.href = resultURL; a.download = name; a.click(); return; }
   try { await downloads.save({ filename: name, data: resultBlob }); $('saveError').textContent = ''; }
   catch (error) { console.error(error); $('saveError').textContent = 'Chưa tải được file. Bạn hãy giữ vào ảnh để lưu.'; }
 };
@@ -724,6 +752,13 @@ function collagePanel() {
 }
 $('collageClose').onclick = goHome;
 $('collageNext').onclick = () => openPhoto(collage.picture());
+
+$('share').hidden = !ANDROID || !navigator.canShare?.({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] });
+addEventListener('beforeinstallprompt', e => {
+  e.preventDefault(); $('install').innerHTML = icon('down'); $('install').append('Cài app vào máy'); $('install').hidden = false;
+  $('install').onclick = async () => { $('install').hidden = true; await e.prompt(); };
+});
+addEventListener('appinstalled', () => { $('install').hidden = true; });
 
 goHome();
 prepare().catch(() => {});
