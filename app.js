@@ -821,6 +821,8 @@ addEventListener('beforeinstallprompt', e => {
 });
 addEventListener('appinstalled', () => { $('install').hidden = true; });
 
+// Version 1.1 of the iPhone app captured inside itself to allow focusing, which showed only black on a real phone.
+PHONE?.plainCamera?.();
 goHome();
 prepare().catch(() => {});
 if (!window.claude && window === window.top) { $('download').hidden = false; }

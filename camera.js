@@ -59,7 +59,7 @@ export class Camera {
     this.stop();
     const run = this.run; this.starting = true; $('camFail').hidden = true; $('camView').classList.add('wait');
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: this.facing, width: { ideal: 2560 }, height: { ideal: 1920 }, frameRate: { ideal: 30 } } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: this.facing, width: { ideal: this.modest ? 1280 : 2560 }, height: { ideal: this.modest ? 960 : 1920 }, frameRate: { ideal: 30 } } });
       if (run !== this.run) { stream.getTracks().forEach(t => t.stop()); return; }
       this.stream = stream; this.video.srcObject = stream; await this.video.play();
       this.engine ??= new Engine($('camView'));
@@ -69,7 +69,6 @@ export class Camera {
     } catch (error) {
       if (run !== this.run) return;
       console.error(error); this.stop();
-      if (error.name !== 'NotAllowedError' && await PHONE?.plainCamera?.() === '') return; // The app starts again with the usual camera.
       $('camFailText').textContent = error.name === 'NotAllowedError' ? 'App chưa được phép dùng camera. Hãy bấm Thử lại rồi chọn Cho phép.' : error.name === 'NotFoundError' ? 'Không thấy camera trên máy này.' : 'Chưa mở được camera. Hãy đóng app khác đang dùng camera rồi thử lại.';
       $('camFail').hidden = false;
     } finally { this.starting = false; }
@@ -83,8 +82,23 @@ export class Camera {
     finally { stop(); }
   }
 
-  /** The iPhone app opens the camera in a way that allows focusing. Should a phone show no picture that way, it goes back to the usual one. */
-  watch(run) { clearTimeout(this.guard); if (PHONE?.plainCamera) this.guard = setTimeout(() => { if (run === this.run && $('camView').classList.contains('wait')) PHONE.plainCamera(); }, 7000); }
+  /** Some phones start the camera and then send only black. A smaller picture is tried once, and after that the person is told. */
+  watch(run) {
+    clearTimeout(this.guard);
+    const black = canvas => {
+      const g = (this.probe ??= newCanvas()).getContext('2d', { willReadFrequently: true });
+      g.canvas.width = g.canvas.height = 16; g.drawImage(canvas, 0, 0, 16, 16);
+      return g.getImageData(0, 0, 16, 16).data.every((v, i) => i % 4 === 3 || v < 3);
+    };
+    this.guard = setTimeout(() => {
+      if (run !== this.run) return;
+      const none = !this.photo.width || $('camView').classList.contains('wait'), dark = none || black(this.photo);
+      if (!dark && !black($('camView'))) return;
+      if (dark && !this.modest) { this.modest = true; return this.start(); }
+      const { videoWidth: w, videoHeight: h } = this.video;
+      $('camHint').textContent = `Camera chưa cho hình. Bạn chụp màn hình này gửi Claude: ${none ? 'A' : dark ? 'B' : 'C'} ${w}x${h}`; $('camHint').hidden = false;
+    }, 3500);
+  }
 
   // ---- Zoom, focus and light
   get range() { const { min, max } = this.can.zoom ?? {}; return max > 1 ? [Math.min(1, min), Math.min(10, max)] : [1, 5]; }
