@@ -101,6 +101,7 @@ function layer(faces, w, h, blur, draw) {
   }
   const { data } = g.getImageData(0, 0, w, h), out = new Float32Array(w * h);
   for (let i = 0; i < out.length; i++) out[i] = data[i * 4] / 255;
+  if (!blur) return out;
   const r = Math.max(1, Math.round(widest * blur));
   return boxBlur(boxBlur(out, w, h, r), w, h, r);
 }
@@ -155,7 +156,7 @@ export function skinMask(rgba, w, h, faces) {
   return { mask: feather(mask), tone: feather(tone), widest, light };
 }
 
-/** Where each makeup product and eye or mouth tool applies: four RGBA textures, one product per channel. */
+/** Where each makeup product and eye or mouth tool applies: one product per channel. */
 export function makeupMasks(faces, w, h) {
   const shift = (p, f, a, d) => [p[0] + f.axis[0] * a + f.down[0] * d, p[1] + f.axis[1] * a + f.down[1] * d];
   const eyeWidth = (e, P) => { const a = P(e.up[0]), b = P(e.up[8]); return Math.hypot(a[0] - b[0], a[1] - b[1]); };
@@ -212,10 +213,32 @@ export function makeupMasks(faces, w, h) {
     g.lineWidth = f.halfWidth * 0.08; EYES.forEach((e, n) => { const p = P(e.bone); trace(g, [p, shift(p, f, (n ? 1 : -1) * f.halfWidth * 0.2, -f.height * 0.07)]); g.stroke(); });
     g.lineWidth = f.halfWidth * 0.06; trace(g, [P(18), P(199)]); g.stroke();
   });
+  // Beard: soft areas for the shadow under the hair, and the hairs themselves, drawn one by one.
+  const cheeks = (g, f, P) => {
+    fill(g, [132, 58, 172, 136, 150, 149, 176, 148, 152, 377, 400, 378, 379, 365, 397, 288, 361, 411, 427, 436, 326, 2, 97, 216, 207, 187].map(P));
+  };
+  const front = (g, f, P) => {
+    const strip = (width, ids) => { g.lineWidth = f.halfWidth * width; trace(g, ids.map(P)); g.stroke(); };
+    strip(0.11, [57, 165, 167, 164, 393, 391, 287]); strip(0.09, [57, 43, 204, 211]); strip(0.09, [287, 273, 424, 431]); strip(0.05, [18, 200]);
+    fill(g, [204, 194, 201, 200, 421, 418, 424, 431, 395, 396, 175, 171, 170, 211].map(P));
+  };
+  const bare = (g, f, P) => cut(g, () => { fill(g, LIPS.map(P)); g.lineWidth = f.halfWidth * 0.03; g.closePath(); g.stroke(); });
+  const areas = [cheeks, front].map((shape, n) => L(n ? 0.03 : 0.055, (g, f, P) => { shape(g, f, P); bare(g, f, P); }));
+  const hairs = areas.map((area, n) => L(0, (g, f, P) => {
+    let seed = 7 + n;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647, m = P(13), W = f.halfWidth;
+    for (let k = 0; k < 15000; k++) {
+      const x = m[0] + (random() - 0.5) * 2.6 * W, y = m[1] + (random() - 0.4) * 2.2 * W, a = area[Math.round(y) * w + Math.round(x)] ?? 0;
+      if (x < 0 || x >= w || random() > a * 1.15 - 0.1) continue;
+      const u = ((x - m[0]) * f.axis[0] + (y - m[1]) * f.axis[1]) / W, long = W * (0.018 + 0.02 * random()), lean = u * 0.7 + (random() - 0.5) * 0.7;
+      g.globalAlpha = 0.45 + 0.55 * random(); g.lineWidth = Math.max(0.5, W * 0.0045); trace(g, [[x, y], shift([x, y], f, lean * long, long)]); g.stroke();
+    }
+    g.globalAlpha = 1; bare(g, f, P);
+  }).map((v, i) => v * Math.min(1, area[i] * 2.5))); // Tips stop at the jawline.
   const pack = (...ch) => {
     const out = new Uint8Array(w * h * 4);
     ch.forEach((c, k) => { for (let i = 0; i < c.length; i++) out[i * 4 + k] = Math.min(255, c[i] * 255); });
     return out;
   };
-  return [pack(lips, blush, shadow, liner), pack(lash, brow, lens, eyeball), pack(teeth, under, contour, shine)];
+  return [pack(lips, blush, shadow, liner), pack(lash, brow, lens, eyeball), pack(teeth, under, contour, shine), pack(...areas, ...hairs)];
 }

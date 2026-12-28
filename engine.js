@@ -5,8 +5,8 @@ import { faceFrame, skinMask, smoothingMaps, makeupMasks, boxBlur } from './core
 
 const MAX_FACES = 4, ANALYSIS_SIDE = 1024;
 export const PHOTO_SIDE = 2560;
-const SAMPLERS = ['photo', 'gainMap', 'offsetMap', 'meshMap', 'makeA', 'makeB', 'makeC', 'sceneMap'];
-const COLORS = ['lip', 'blush', 'shadow', 'lens', 'brow', 'hair', 'bgA', 'bgB'];
+const SAMPLERS = ['photo', 'gainMap', 'offsetMap', 'meshMap', 'makeA', 'makeB', 'makeC', 'makeD', 'sceneMap'];
+const COLORS = ['lip', 'blush', 'shadow', 'lens', 'brow', 'hair', 'beard', 'bgA', 'bgB'];
 
 const VERTEX = `#version 300 es
 in vec2 at; out vec2 uv;
@@ -87,7 +87,7 @@ void main(){
     c = clamp(c + (c - n * .25) * 1.6 * E_sharpen, 0., 1.);
   }
   if (faces > 0) {
-    vec4 gain = texture(gainMap, q), offs = texture(offsetMap, q), A = texture(makeA, q), B = texture(makeB, q), C = texture(makeC, q);
+    vec4 gain = texture(gainMap, q), offs = texture(offsetMap, q), A = texture(makeA, q), B = texture(makeB, q), C = texture(makeC, q), D = texture(makeD, q);
     float skin = offs.a;
     vec3 soft = gain.rgb * c + offs.rgb;
     // Stop short of 100% so pores never disappear completely.
@@ -100,11 +100,16 @@ void main(){
     float white = smoothstep(.22, .5, luma(c)) * (1. - smoothstep(.35, .6, c.r - c.b));
     c = mix(c, clamp(mix(vec3(luma(c)), c, .35) * 1.16 + .03, 0., 1.), C.r * white * E_teeth);
     c = mix(c, clamp(mix(vec3(luma(c)), c, .8) + (smoothstep(.1, .75, luma(c))) * .16, 0., 1.), B.a * E_eyeLight);
+    // Close shave: lifts the grey-blue shadow toward the person's own skin tone.
+    c = mix(c, max(c, mix(c, lifted, .8)), max(D.r, D.g) * E_shave * .85);
     c *= mix(vec3(1.), vec3(.66, .54, .48), C.b * skin * E_contour * .75);
     c += (1. - c) * vec3(1., .95, .88) * C.a * E_glow * .36;
     c = mix(c, c * mix(vec3(1.), C_blush, .75) + C_blush * .09, A.g * skin * E_blush * .95);
     c = mix(c, c * C_shadow * 1.25 + C_shadow * .05, A.b * E_shadow * .8);
     c = mix(c, dye(c, C_brow, .55), B.g * E_brow * .75 * (1. - smoothstep(.55, .95, luma(c)) * .4));
+    vec2 grow = vec2(E_beard, E_goatee), area = D.rg * grow, hair = D.ba * smoothstep(0., .5, grow);
+    c = mix(c, c * mix(vec3(1.), C_beard, .62), clamp(max(area.x, area.y), 0., 1.) * .8);
+    c = mix(c, C_beard * (.35 + .5 * luma(c)), clamp(max(hair.x, hair.y), 0., 1.) * .8);
     c = mix(c, dye(c, C_lens, .45) + smoothstep(.75, .95, luma(c)), B.b * E_lens * .8);
     c = mix(c, vec3(.07, .045, .05), clamp(A.a * 1.2, 0., 1.) * E_liner * .92);
     c = mix(c, vec3(.06, .04, .045), clamp(B.r * 1.5, 0., 1.) * E_lash * .95);
@@ -145,11 +150,12 @@ export function effective(edits) {
   for (const key of KEYS) v[key] = Math.min(1, edits.v[key] + (look.v[key] ?? 0) * k);
   const chosen = { ...v };
   // A look and the one-tap edit overlap, so the stronger one wins instead of both adding up.
-  if (edits.auto) for (const [part, , keys] of PARTS) if (!edits.autoOff.includes(part)) for (const key of keys) {
-    const a = (edits.auto[key] ?? 0) * edits.autoStrength, l = (look.v[key] ?? 0) * k;
-    v[key] = Math.min(1, edits.v[key] + (part === 'light' ? a + l : Math.max(a, l)));
+  const auto = edits.auto?.[edits.who], colors = AUTO_COLORS[edits.who];
+  if (auto) for (const [part, , keys] of PARTS) if (!edits.autoOff.includes(part)) for (const key of keys) {
+    const a = (auto[key] ?? 0) * edits.autoStrength, l = (look.v[key] ?? 0) * k;
+    v[key] = Math.min(1, edits.v[key] + (part === 'light' ? a + l : Math.abs(a) > Math.abs(l) ? a : l));
   }
-  for (const key in AUTO_COLORS) if (v[key] && !chosen[key]) c[key] = AUTO_COLORS[key];
+  for (const key in colors) if (v[key] && !chosen[key]) c[key] = colors[key];
   if (k) for (const key in look.c) if (!edits.v[key]) c[key] = look.c[key];
   const filter = edits.filter !== 'none' ? [edits.filter, edits.filterStrength] : [k ? look.filter : 'none', k * 0.7];
   return { v, c, filter: FILTERS.find(f => f.id === filter[0]), strength: filter[0] === 'none' ? 0 : filter[1], mesh: edits.mesh };
@@ -262,7 +268,7 @@ export class Engine {
       gl.activeTexture(gl.TEXTURE1 + i);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, data ? maps.w : 1, data ? maps.h : 1, 0, gl.RGBA, gl.FLOAT, data ?? new Float32Array(4));
     });
-    [...(maps?.makeup ?? [null, null, null]).map(data => ({ ...maps, data })), scene].forEach((m, i) => {
+    [...(maps?.makeup ?? [null, null, null, null]).map(data => ({ ...maps, data })), scene].forEach((m, i) => {
       gl.activeTexture(gl.TEXTURE4 + i);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, m?.data ? m.w : 1, m?.data ? m.h : 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, m?.data ?? new Uint8Array(4));
     });

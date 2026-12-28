@@ -57,6 +57,7 @@ const store = (() => {
 function upgraded(old) {
   const e = newEdits();
   if (!old) return e;
+  if (old.auto && !old.auto.f) old = { ...old, auto: { f: old.auto, m: old.auto } };
   if (old.v) return { ...e, ...old, v: { ...e.v, ...old.v }, c: { ...e.c, ...old.c } };
   for (const k of KEYS) if (typeof old[k] === 'number') e.v[k] = old[k];
   if (FILTERS.some(f => f.id === old.filter)) e.filter = old.filter;
@@ -114,10 +115,12 @@ function flat(side) {
   drawObjects(c.getContext('2d'), c.width, c.height, edits.objects, edits.frame);
   return c;
 }
+const mine = d => !d.who || d.id === 'none' || d.who === edits.who;
+const tabs = () => TABS.filter(mine);
 function makeThumbs() {
   thumbs = {};
   for (const f of FILTERS) thumbs['f' + f.id] = engine.thumbnail(effective({ ...newEdits(), filter: f.id }));
-  for (const l of LOOKS) thumbs['l' + l.id] = engine.thumbnail(effective({ ...newEdits(), look: l.id }));
+  for (const l of LOOKS) if (mine(l)) thumbs['l' + l.id] = engine.thumbnail(effective({ ...newEdits(), look: l.id }));
 }
 
 // ---- History: one entry per finished change.
@@ -137,7 +140,7 @@ async function goTo(state) {
 const travel = (from, to) => { if (busy || !from.length) return; to.push(committed); goTo(from.pop()); };
 function buttons() {
   $('undo').disabled = !past.length; $('redo').disabled = !future.length;
-  $('auto').hidden = !!tool;
+  $('auto').hidden = !!tool; $('who').hidden = !!tool || !face(); $('whoName').textContent = edits.who === 'm' ? 'Nam' : 'Nữ';
   $('undo').hidden = $('redo').hidden = !!tool?.preview; $('compare').hidden = !!tool?.preview;
 }
 const toBlob = canvas => new Promise((ok, no) => canvas.toBlob(b => b ? ok(b) : no(new Error('blob')), 'image/jpeg', 0.97));
@@ -162,8 +165,8 @@ function renderPanel() {
   $('tabs').hidden = !!tool; $('confirm').hidden = !tool;
   if (tool) { $('toolTitle').textContent = tool.title; $('slot').replaceChildren(...panels[tool.kind](tool)); hint(tool.hint ?? ''); return; }
   hint('');
-  $('tabs').replaceChildren(...TABS.map(t => button('', t.title, () => { tab = t.id; renderPanel(); }, tab === t.id)));
-  const t = TABS.find(t => t.id === tab);
+  $('tabs').replaceChildren(...tabs().map(t => button('', t.title, () => { tab = t.id; renderPanel(); }, tab === t.id)));
+  const t = tabs().find(t => t.id === tab);
   $('slot').replaceChildren(...(tab === 'look' ? looks() : tab === 'filter' ? filters() : [row('', ...t.tools.map(d => {
     const b = button('tool', '', () => openTool(d)); b.innerHTML = icon(d.icon); b.append(d.title);
     const used = d.kind === 'group' ? d.items.some(i => edits.v[i.key]) : d.kind === 'slider' ? edits.v[d.key] : d.id === 'bg' ? edits.v.bgMix : d.id === 'push' ? edits.mesh : d.id === 'frame' ? edits.frame !== 'none' : false;
@@ -189,7 +192,7 @@ const thumbCard = (key, title, pressed, act) => { const b = button('card', '', a
 function looks() {
   if (!face()) return noFace();
   return [edits.look === 'none' ? el('p', 'note', 'Chạm một kiểu để áp dụng') : slider('Độ mạnh', edits.lookStrength, false, v => change({ lookStrength: v })),
-    row('cards', ...LOOKS.map(l => thumbCard('l' + l.id, l.title, edits.look === l.id, () => { change({ look: l.id }); commit(); renderPanel(); })))];
+    row('cards', ...LOOKS.filter(mine).map(l => thumbCard('l' + l.id, l.title, edits.look === l.id, () => { change({ look: l.id }); commit(); renderPanel(); })))];
 }
 function filters() {
   let group = '';
@@ -206,7 +209,7 @@ async function openTool(d) {
   before = { state: committed, depth: past.length };
   if (d.segment && !engine.scene && !await needScene()) return;
   tool = { ...d }; selected = null; resetZoom();
-  if ((d.face || TABS.find(t => t.id === tab).face) && !face()) { refresh(); return; }
+  if ((d.face || tabs().find(t => t.id === tab).face) && !face()) { refresh(); return; }
   if (d.key === 'hair' && !engine.scene.data.some((v, i) => i % 4 === 0 && v > 110)) toast('Không thấy rõ tóc trong ảnh này nên màu có thể không lên.');
   if (d.kind === 'group') sub = d.items[0].key;
   if (d.start && !edits.v[d.key]) { setValue(d.key, d.start); commit(); }
@@ -313,6 +316,7 @@ const panels = {
   auto() {
     if (!edits.auto) return [el('p', 'note', 'Chưa phân tích được ảnh này.')];
     const parts = PARTS.filter(([id]) => face() || id === 'light').map(([id, title]) => {
+      title = title[edits.who] ?? title;
       const off = edits.autoOff.includes(id);
       return button('chip', title, () => { change({ autoOff: off ? edits.autoOff.filter(p => p !== id) : [...edits.autoOff, id] }); commit(); renderPanel(); }, !off);
     });
@@ -519,14 +523,38 @@ async function openPhoto(source, { restored, jump } = {}) {
       if (edits.v.hair || edits.v.bgBlur || edits.v.bgMix) base.scene = engine.setScene(await segment(engine.small));
       makeThumbs();
     });
+    // Asked for every new photo, since the person in it changes. Never guessed from the face.
+    if (!restored && face()) {
+      show('editor'); resetZoom(); refresh();
+      const who = await askWho();
+      if (who !== edits.who) { edits = { ...edits, who }; committed = { edits, base }; await working('Đang chuẩn bị', async () => makeThumbs()); }
+    }
     tab = TABS.some(t => t.id === jump?.[0]) ? jump[0] : (face() ? 'look' : 'filter');
     show('editor'); resetZoom(); refresh(); keepDraft();
-    const d = jump?.[0] === 'auto' ? AUTO : jump?.[1] && TABS.find(t => t.id === tab).tools.find(t => (t.id ?? t.key) === jump[1]);
+    const d = jump?.[0] === 'auto' ? AUTO : jump?.[1] && tabs().find(t => t.id === tab).tools.find(t => (t.id ?? t.key) === jump[1]);
     if (d) openTool(d);
   } catch (error) {
     console.error(error);
     toast(error.message === 'webgl2' ? 'Trình duyệt này chưa hỗ trợ. Hãy cập nhật iOS hoặc mở bằng Safari.' : 'Không đọc được ảnh này. Hãy thử ảnh khác.');
   }
+}
+let lastWho = 'f';
+try { lastWho = localStorage.getItem('who') === 'm' ? 'm' : 'f'; } catch { /* Storage is off: start from the default. */ }
+function askWho() {
+  const box = $('ask');
+  for (const b of box.querySelectorAll('[data-who]')) b.setAttribute('aria-pressed', b.dataset.who === lastWho);
+  box.showModal(); box.querySelector(`[data-who=${lastWho}]`).focus();
+  return new Promise(done => { box.onclose = () => { if (box.returnValue) lastWho = box.returnValue; box.returnValue = ''; try { localStorage.setItem('who', lastWho); } catch { /* Not kept. */ } done(lastWho); }; });
+}
+async function switchWho() {
+  if (busy || tool) return;
+  lastWho = edits.who;
+  const who = await askWho();
+  if (who === edits.who) return;
+  // A look belongs to one set; the one-tap edit has values for both.
+  change({ who, look: 'none' });
+  await working('Đang chuẩn bị', async () => makeThumbs());
+  commit(); refresh();
 }
 async function goHome() {
   show('home');
@@ -558,6 +586,8 @@ $('dockCamera').onclick = () => { jump = null; $('camera').click(); };
 $('dockCollage').onclick = () => $('files').click();
 $('resume').onclick = async () => { const [photo, last] = await Promise.all([store.get('photo'), store.get('edits')]); if (photo) openPhoto(photo, { restored: last ?? newEdits() }); else $('resume').hidden = true; };
 $('file').onchange = $('camera').onchange = e => { const [f] = e.target.files; e.target.value = ''; if (f) openPhoto(f, { jump }); };
+$('who').onclick = switchWho;
+for (const b of document.querySelectorAll('#ask [data-who]')) b.onclick = () => $('ask').close(b.dataset.who);
 $('undo').onclick = () => travel(past, future);
 $('redo').onclick = () => travel(future, past);
 $('cancel').onclick = cancelTool; $('accept').onclick = acceptTool;

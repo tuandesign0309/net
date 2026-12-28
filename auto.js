@@ -8,11 +8,11 @@ const ramp = (a, b, x) => clamp((x - a) / (b - a), 0, 1);
 /** What the one-tap edit is made of. The user can switch each part off. */
 export const PARTS = [
   ['skin', 'Da', ['smooth', 'brighten', 'dark', 'matte', 'eyeLight', 'teeth']],
-  ['shape', 'Khuôn mặt', ['slim', 'jaw', 'nose', 'eyes']],
-  ['makeup', 'Trang điểm nhẹ', ['lip', 'blush', 'brow', 'lash']],
-  ['light', 'Ánh sáng', ['exposure', 'contrast', 'saturation', 'warmth', 'shadows']],
+  ['shape', 'Khuôn mặt', ['slim', 'jaw', 'nose', 'eyes', 'chin']],
+  ['makeup', { f: 'Trang điểm nhẹ', m: 'Chải chuốt' }, ['lip', 'blush', 'brow', 'lash', 'contour']],
+  ['light', 'Ánh sáng', ['exposure', 'contrast', 'saturation', 'warmth', 'shadows', 'sharpen']],
 ];
-export const AUTO_COLORS = { lip: '#d0606a', blush: '#f2909a' };
+export const AUTO_COLORS = { f: { lip: '#d0606a', blush: '#f2909a' }, m: { lip: '#b5675e' } };
 
 const percentile = (counts, total, p) => { let seen = 0; for (let i = 0; i < counts.length; i++) if ((seen += counts[i]) >= total * p) return i / (counts.length - 1); return 1; };
 function averages(values, weights) {
@@ -21,7 +21,7 @@ function averages(values, weights) {
   return total > 0 ? sum / total : 0;
 }
 
-/** `makeup` holds the textures from makeupMasks. Returns { v, spots } with spots as [x, y, radius / width]. */
+/** `makeup` holds the textures from makeupMasks. Returns { v: { f, m }, spots } with spots as [x, y, radius / width]. */
 export function analyse(rgba, w, h, faces, makeup) {
   const n = w * h, Y = new Float32Array(n), red = new Float32Array(n), counts = new Uint32Array(256), v = {};
   let cast = 0, grey = 0;
@@ -38,7 +38,7 @@ export function analyse(rgba, w, h, faces, makeup) {
   v.contrast = 0.25 * (1 - ramp(0.5, 0.85, white - black));
   v.saturation = 0.06;
   v.warmth = grey > n * 0.04 ? clamp(-cast / grey * 1.6, -0.15, 0.15) : 0;
-  if (!skin) return { v, spots: [] };
+  if (!skin) return { v: { f: v, m: v }, spots: [] };
 
   // Skin: roughness decides smoothing, bright patches decide oil control.
   const frames = faces.map(f => faceFrame(f, w, h)), r = Math.max(2, Math.round(skin.widest * 0.05)), base = boxBlur(Y, w, h, r);
@@ -71,7 +71,11 @@ export function analyse(rgba, w, h, faces, makeup) {
   v.teeth = Math.max(...each.map(e => e.smile)) > 0.08 ? 0.4 : 0;
   Object.assign(v, { lip: 0.3, blush: 0.25, brow: 0.2, lash: 0.2 });
 
-  return { v, spots: findSpots({ Y, red, skin, faces, frames, w, h }) };
+  // Men: skin keeps its texture, the jaw gets stronger instead of slimmer, and nothing looks made up.
+  const m = { ...v, smooth: v.smooth * 0.55, brighten: v.brighten * 0.35, matte: Math.max(0.25, v.matte), eyeLight: 0.15,
+    slim: v.slim * 0.3, jaw: -0.3, chin: 0.2, nose: v.nose * 0.5, eyes: 0, lip: 0.14, blush: 0, lash: 0, brow: 0.35, contour: 0.3, contrast: v.contrast + 0.08, sharpen: 0.2 };
+  if (faces.length > 1) for (const key of ['jaw', 'chin']) m[key] *= 0.6;
+  return { v: { f: v, m }, spots: findSpots({ Y, red, skin, faces, frames, w, h }) };
 }
 
 /** Small red marks on the skin. Moles are left alone: they are part of the face, dark rather than red. */

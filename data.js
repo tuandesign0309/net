@@ -2,13 +2,14 @@
 
 export const KEYS = ['smooth', 'brighten', 'dark', 'teeth', 'matte', 'eyeLight', 'glow',
   'slim', 'jaw', 'cheek', 'chin', 'forehead', 'head', 'eyes', 'eyeGap', 'nose', 'lipSize', 'smile',
-  'lip', 'blush', 'shadow', 'liner', 'lash', 'brow', 'lens', 'contour',
+  'lip', 'blush', 'shadow', 'liner', 'lash', 'brow', 'lens', 'contour', 'beard', 'goatee', 'shave',
   'hair', 'bgBlur', 'bgMix',
   'exposure', 'contrast', 'saturation', 'warmth', 'tint', 'highlights', 'shadows', 'sharpen', 'fade', 'vignette', 'grain'];
 
 export const newEdits = () => ({
+  who: 'f', // 'f' or 'm': which looks, tools and one-tap values are offered
   v: Object.fromEntries(KEYS.map(k => [k, 0])),
-  c: { lip: '#c8324a', blush: '#f0727f', shadow: '#a8584a', lens: '#7a5a3a', brow: '#4a3328', hair: '#8a3b2a', bgA: '#ffffff', bgB: '#ffffff' },
+  c: { lip: '#c8324a', blush: '#f0727f', shadow: '#a8584a', lens: '#7a5a3a', brow: '#4a3328', hair: '#8a3b2a', beard: '#2a1c17', bgA: '#ffffff', bgB: '#ffffff' },
   filter: 'none', filterStrength: 0.8, look: 'none', lookStrength: 0.8,
   auto: null, autoStrength: 0.8, autoOff: [],
   mesh: null, objects: [], frame: 'none',
@@ -17,7 +18,8 @@ export const newEdits = () => ({
 const slider = (key, title, icon, more) => ({ kind: 'slider', key, title, icon, ...more });
 const paint = (key, title, icon, colors) => slider(key, title, icon, { colors, start: 0.6 });
 
-const RESHAPE = [slider('slim', 'Thon mặt'), slider('jaw', 'Hàm'), slider('cheek', 'Gò má'), slider('chin', 'Cằm', '', { two: 1 }), slider('forehead', 'Trán', '', { two: 1 }), slider('head', 'Đầu nhỏ'),
+const BEARD = ['#2a1c17', '#15110f', '#4a3022', '#6b4a33', '#7d7a78'];
+const RESHAPE = [slider('slim', 'Thon mặt'), slider('jaw', 'Hàm', '', { two: 1 }), slider('cheek', 'Gò má'), slider('chin', 'Cằm', '', { two: 1 }), slider('forehead', 'Trán', '', { two: 1 }), slider('head', 'Đầu nhỏ'),
   slider('eyes', 'Mắt to'), slider('eyeGap', 'Cách mắt', '', { two: 1 }), slider('nose', 'Mũi thon'), slider('lipSize', 'Môi dày', '', { two: 1 }), slider('smile', 'Cười', '', { two: 1 })];
 
 export const TABS = [
@@ -35,7 +37,15 @@ export const TABS = [
     { kind: 'brush', id: 'push', title: 'Nắn dáng', icon: 'push', hint: 'Kéo để thon eo, tay, chân hoặc tóc', size: 0.5 },
     { kind: 'legs', id: 'legs', title: 'Kéo chân', icon: 'legs' },
   ] },
-  { id: 'makeup', title: 'Trang điểm', face: 1, tools: [
+  { id: 'makeup', title: 'Chải chuốt', face: 1, who: 'm', tools: [
+    paint('beard', 'Râu quai nón', 'beard', BEARD), paint('goatee', 'Ria và cằm', 'goatee', BEARD),
+    slider('shave', 'Mờ chân râu', 'razor', { start: 0.6 }),
+    paint('brow', 'Lông mày', 'brow', ['#2e221d', '#1d1715', '#4a3328', '#6e4c38']),
+    slider('contour', 'Hàm rõ nét', 'contour', { start: 0.5 }),
+    { ...paint('lip', 'Môi hồng hào', 'lips', ['#b5675e', '#a8584f', '#c47a70']), start: 0.3 },
+    paint('lens', 'Kính áp tròng', 'lens', ['#7a5a3a', '#8a8f98', '#4f7ea8', '#5e8a6a']),
+  ] },
+  { id: 'makeup', title: 'Trang điểm', face: 1, who: 'f', tools: [
     paint('lip', 'Son môi', 'lips', ['#c8324a', '#a3172e', '#e0566a', '#d9705f', '#b5524a', '#8c2f3b', '#e8879a', '#c94f7c', '#7a2233']),
     paint('blush', 'Má hồng', 'blush', ['#f0727f', '#f59a86', '#e8637f', '#f2a0b0', '#d9776a']),
     paint('shadow', 'Phấn mắt', 'shadow', ['#a8584a', '#c98a6a', '#8c5a6e', '#d07a8a', '#6b5a7e', '#7a6a4a', '#4a4a5e']),
@@ -99,7 +109,7 @@ export const FILTERS = [
 ];
 
 // Tones mixed into the user's own values, plus makeup colors and a filter.
-const L = (id, title, v, c = {}, filter = 'none') => ({ id, title, v, c, filter });
+const L = (id, title, v, c = {}, filter = 'none', who = 'f') => ({ id, title, v, c, filter, who }), M = (...a) => ({ ...L(...a), who: 'm' });
 export const LOOKS = [
   L('none', 'Gốc', {}),
   L('daily', 'Hằng ngày', { smooth: 0.55, brighten: 0.25, dark: 0.4, slim: 0.25, eyes: 0.2, lip: 0.35, blush: 0.25, brow: 0.25 }, { lip: '#d9705f' }),
@@ -110,6 +120,14 @@ export const LOOKS = [
   L('doll', 'Búp bê', { smooth: 0.75, brighten: 0.45, slim: 0.4, eyes: 0.5, lens: 0.45, lip: 0.5, blush: 0.55, lash: 0.6, chin: -0.2 }, { lip: '#e8879a', blush: '#f0727f', lens: '#8a8f98' }, 'rose'),
   L('latte', 'Latte', { smooth: 0.55, dark: 0.4, slim: 0.25, lip: 0.55, shadow: 0.5, contour: 0.4, brow: 0.4, blush: 0.25 }, { lip: '#b5524a', shadow: '#a8584a', blush: '#d9776a' }, 'latte'),
   L('vintage', 'Cổ điển', { smooth: 0.5, dark: 0.35, lip: 0.85, liner: 0.6, lash: 0.4, brow: 0.4, grain: 0.35 }, { lip: '#a3172e' }, 'film'),
+  M('m-daily', 'Hằng ngày', { smooth: 0.3, dark: 0.4, matte: 0.35, brow: 0.25, jaw: -0.15 }),
+  M('m-sharp', 'Lịch lãm', { smooth: 0.35, dark: 0.45, matte: 0.45, brow: 0.45, contour: 0.5, jaw: -0.35, chin: 0.25, shave: 0.6, sharpen: 0.25, contrast: 0.12 }),
+  M('m-idol', 'Hàn Quốc', { smooth: 0.6, brighten: 0.35, dark: 0.55, matte: 0.3, slim: 0.25, brow: 0.35, lip: 0.35, shave: 0.7, eyeLight: 0.3 }, { lip: '#c47a70' }, 'milk'),
+  M('m-stubble', 'Phong trần', { smooth: 0.2, dark: 0.3, brow: 0.4, contour: 0.4, beard: 0.4, goatee: 0.45, jaw: -0.3, sharpen: 0.35 }, {}, 'film'),
+  M('m-tan', 'Rám nắng', { smooth: 0.3, matte: 0.3, dark: 0.35, brow: 0.35, contour: 0.4, exposure: -0.1, warmth: 0.25, contrast: 0.12, jaw: -0.2 }, {}, 'sun'),
+  M('m-gentle', 'Ria quý ông', { smooth: 0.3, dark: 0.4, matte: 0.35, brow: 0.4, goatee: 0.7, shave: 0, contour: 0.35, jaw: -0.2 }),
+  M('m-cine', 'Điện ảnh', { smooth: 0.25, dark: 0.35, matte: 0.4, brow: 0.4, contour: 0.5, jaw: -0.3, chin: 0.2, sharpen: 0.3 }, {}, 'cine'),
+  M('m-mono', 'Đen trắng', { smooth: 0.2, dark: 0.3, brow: 0.4, contour: 0.45, jaw: -0.3, sharpen: 0.35, grain: 0.25 }, {}, 'mono'),
 ];
 
 export const SCENES = [['none', 'Nền gốc'], ['#ffffff', '#ffffff'], ['#f3d9e2', '#f3d9e2'], ['#cfe3f5', '#cfe3f5'], ['#2a5fb8', '#2a5fb8'], ['#1d1d22', '#1d1d22'], ['#ffd9e6', '#c9d8ff'], ['#ffe7c9', '#f7a7b8'], ['#bfe9e4', '#f6f0d0'], ['#7a5cc0', '#ec6f9c'], ['#f2efe9', '#c9bfb2'], ['#10223f', '#5a7fb5']];
@@ -120,6 +138,7 @@ export const FRAMES = [['none', 'Không'], ['white', 'Trắng'], ['black', 'Đen
 
 // 24x24 stroke icons.
 export const ICONS = {
+  beard: 'M5 8v5c0 5 3.500 8 7 8s7-3 7-8V8M5 12c2 0 3-1 4-1.500 2-1 4-1 6 0 1 .5 2 1.500 4 1.500M9.500 14.500h5M9 3.500h6', goatee: 'M4 9c2.500 2 5.500 1.500 8-.5 2.500 2 5.500 2.500 8 .5-1.500 3-5.500 4-8 1.500C9.500 13 5.500 12 4 9zM9.500 16h5l-1 4.500h-3z', razor: 'M4 4h16v5H4zM12 9v3M10 12h4l-.5 9h-3z',
   drop: 'M12 3.500s6 6.500 6 11a6 6 0 01-12 0c0-4.500 6-11 6-11zM9.500 15a2.500 2.500 0 002.500 2.500', dot: 'M12 4a8 8 0 100 16 8 8 0 000-16zM10 10h.01M14.500 11.500h.01M11 14.500h.01M17.500 5.500l3-2',
   face: 'M6 9c0-4 2.500-6 6-6s6 2 6 6c0 6-2.500 12-6 12S6 15 6 9zM2 13h2.500M22 13h-2.500M9.500 10h.01M14.500 10h.01M10 15.500c1.200 1 2.800 1 4 0', sun: 'M12 8a4 4 0 100 8 4 4 0 000-8zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400',
   under: 'M3 10s3.500-5 9-5 9 5 9 5-3.500 5-9 5-9-5-9-5zM12 8a2 2 0 100 4 2 2 0 000-4zM6 17.500c3.500 2.500 8.500 2.500 12 0', tooth: 'M7.500 3.500C4.500 3.500 4 6.500 4.500 9c.6 2.800 1.500 4 1.800 7 .2 2.500.7 4.500 2 4.500 1.700 0 1.200-5.500 3.700-5.500s2 5.500 3.700 5.500c1.300 0 1.800-2 2-4.500.3-3 1.200-4.200 1.800-7 .500-2.500 0-5.500-3-5.500-2 0-2.500 1-4.500 1s-2.500-1-4.500-1z',
