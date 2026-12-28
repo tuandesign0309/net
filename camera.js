@@ -28,7 +28,7 @@ export class Camera {
   /** `ui` lends the app's buttons and sliders. `onShot(canvas, edits)` gets the raw photo and what to draw on it,
    *  and the camera goes on. `full()` tells whether earlier photos still wait to be saved. */
   constructor({ ui, onShot, full, onClose, onNative }) {
-    Object.assign(this, { ui, onShot, full, grid: true, flash: false, zoom: 1, hard: 1, light: 0, tab: 'beauty', key: 'smooth', group: GROUPS[0], facing: 'user', ratio: 0, timer: 0, edits: fresh('f'), side: 960, slow: 0, thumbs: {}, last: [] });
+    Object.assign(this, { ui, onShot, full, grid: true, flash: false, zoom: 1, aim: 1, hard: 1, light: 0, tab: 'beauty', key: 'smooth', group: GROUPS[0], facing: 'user', ratio: 0, timer: 0, edits: fresh('f'), side: 960, slow: 0, thumbs: {}, last: [] });
     try {
       const s = JSON.parse(localStorage.getItem('camera'));
       if (s) { const e = newEdits(), who = s.who === 'm' ? 'm' : 'f'; this.edits = { ...e, who, v: { ...e.v, ...s.v }, look: LOOKS.find(l => l.id === s.look)?.id ?? 'none', filter: FILTERS.find(f => f.id === s.filter)?.id ?? 'none', lookStrength: s.lookStrength ?? 0.8, filterStrength: s.filterStrength ?? 0.8 }; this.ratio = RATIOS[s.ratio] ? s.ratio : 0; this.facing = s.facing === 'environment' ? 'environment' : 'user'; this.grid = s.grid !== false; }
@@ -37,7 +37,7 @@ export class Camera {
     for (const [id, name] of [['camClose', 'close'], ['camFlip', 'swap'], ['camGridKey', 'grid'], ['camLight', 'bolt']]) $(id).innerHTML = icon(name);
     $('camClose').onclick = () => { this.close(); onClose(); };
     $('camGridKey').onclick = () => { this.grid = !this.grid; this.keep(); this.header(); };
-    $('camLight').onclick = () => { this.flash = !this.flash; this.header(); };
+    $('camLight').onclick = () => { if (!this.stream) return; this.flash = !this.flash; this.header(); this.lamp(); };
     $('camFlip').onclick = () => { if (this.starting) return; this.facing = this.facing === 'user' ? 'environment' : 'user'; this.keep(); this.start(); };
     $('camRatio').onclick = () => { this.ratio = (this.ratio + 1) % RATIOS.length; this.keep(); this.header(); };
     $('camTimer').onclick = () => { this.timer = (this.timer + 1) % TIMERS.length; this.header(); };
@@ -64,8 +64,8 @@ export class Camera {
       if (run !== this.run) { stream.getTracks().forEach(t => t.stop()); return; }
       this.stream = stream; this.video.srcObject = stream; await this.video.play();
       this.engine ??= new Engine($('camView'));
-      this.track = stream.getVideoTracks()[0]; this.can = this.track.getCapabilities?.() ?? {}; this.hard = 1; this.asked = null; this.zoom = 1; this.light = 0; this.scene = null; this.zoomKeys(); this.header(); $('camFocus').hidden = true;
-      this.watch(run);
+      this.track = stream.getVideoTracks()[0]; this.can = this.track.getCapabilities?.() ?? {}; this.hard = this.zoom = this.aim = 1; this.drawn = null; this.told = {}; this.turning = this.pinching = false; this.light = 0; this.scene = null; this.zoomKeys(); this.header(); $('camFocus').hidden = true;
+      this.watch(run); if (this.flash && this.facing !== 'user') this.lamp();
       this.last = []; this.thumbs = {}; this.finder(); this.loop(run);
     } catch (error) {
       if (run !== this.run) return;
@@ -103,27 +103,51 @@ export class Camera {
 
   // ---- Zoom, focus and light
   get range() { const { min, max } = this.can.zoom ?? {}; return max > 1 ? [Math.min(1, min), Math.min(10, max)] : [1, 5]; }
-  setZoom(z) {
-    this.zoom = clamp(z, ...this.range); this.zoomKeys();
-    if (!(this.can.zoom?.max > 1) || this.asked) return;
-    // One request at a time; the newest wish follows when the camera has answered.
-    const track = this.track, next = () => {
-      const want = this.zoom;
-      this.asked = track.applyConstraints({ advanced: [{ zoom: want }] }).then(() => { this.hard = want; }, () => { this.can = { ...this.can, zoom: null }; this.hard = 1; this.zoom = Math.max(1, this.zoom); })
-        .then(() => { if (track !== this.track) return; this.asked = null; if (this.can.zoom && this.zoom !== want) next(); });
-    };
-    next();
+  /** `aim` is where the fingers or a button want to be; the picture glides there, see `glide`. */
+  setZoom(z) { this.aim = clamp(z, ...this.range); this.zoomKeys(); }
+  get lenses() { const [min, max] = this.range; return this.can.zoom?.max > 1 ? [...(min < 1 ? [min] : []), ...[1, 2, 5].filter(s => s <= max)] : [1]; }
+  /** iOS sets the whole camera up again for each zoom value, which stutters. So the picture itself is enlarged while
+   *  zooming, and the camera only changes to the nearest step below: when the fingers rest, or when a wider view is needed. */
+  settle() {
+    if (this.turning) return;
+    const want = this.lenses.findLast(s => s <= this.aim + 0.001) ?? this.lenses[0], { track, run } = this;
+    if (want === this.hard || (want > this.hard && this.moving)) return;
+    this.turning = true; // Frames from the change itself would jump, so the last picture stays for a moment.
+    this.tell({ zoom: want }).then(() => sleep(90)).then(() => { this.hard = want; }, () => { this.can = { ...this.can, zoom: null }; this.hard = 1; this.aim = this.zoom = Math.max(1, this.zoom); })
+      .finally(() => { if (run === this.run && track === this.track) this.turning = false; });
+  }
+  /** Zoom and light always go together: each request replaces the one before. */
+  tell(part) { this.told = { ...this.told, ...part }; return this.track.applyConstraints({ advanced: [this.told] }); }
+  get moving() { return this.pinching || Math.abs(this.aim - this.zoom) > 0.004 * this.zoom; }
+  /** Runs on every screen refresh, more often than new pictures can be drawn. */
+  glide() {
+    if (this.zoom !== this.aim) { const step = (this.aim - this.zoom) * (this.pinching ? 0.5 : 0.22); this.zoom = Math.abs(step) < 0.001 * this.zoom ? this.aim : this.zoom + step; }
+    this.settle();
+    const more = Math.max(1, Math.max(1, this.zoom / this.hard) * this.hard / (this.drawn ?? this.zoom)), view = $('camView').style;
+    if (more > 1.002 && !this.turning) { const edge = (50 * (1 - 1 / more)).toFixed(3); view.transform = `scale(${more.toFixed(4)})`; view.clipPath = `inset(${edge}%)`; } else if (view.transform) view.transform = view.clipPath = '';
+  }
+  /** The light on the back stays on while chosen, so its effect is seen before the shot. */
+  async lamp() {
+    const { track, run } = this, say = text => { $('camHint').textContent = text; $('camHint').hidden = false; clearTimeout(this.waitTimer); this.waitTimer = setTimeout(() => { $('camHint').hidden = true; }, 2600); };
+    if (this.facing === 'user') { if (this.flash) say('Màn hình sẽ loé sáng khi chụp'); return; }
+    let why = this.can.torch ? '' : 'không có đèn';
+    for (let k = 0; k < 2 && !why; k++) {
+      try { if (k) { await this.tell({ torch: !this.flash }); await sleep(150); } await this.tell({ torch: this.flash }); } catch (error) { console.error(error); why = error.name; }
+      await sleep(350); if (run !== this.run) return;
+      if (!!track.getSettings().torch === this.flash) return;
+    }
+    if (this.flash) { this.flash = false; this.header(); say(`Chưa bật được đèn (${why || 'máy không trả lời'})`); }
   }
   zoomKeys() {
-    const [min, max] = this.range, stops = [...(min < 1 ? [min] : []), 1, 2, ...(max >= 5 && this.facing !== 'user' ? [5] : [])], near = stops.findLast(s => this.zoom >= s - 0.05) ?? stops[0];
-    $('camZoom').replaceChildren(...stops.map(s => this.ui.button('', times(s === near ? this.zoom : s), () => this.setZoom(s), s === near)));
+    const [min, max] = this.range, stops = [...(min < 1 ? [min] : []), 1, 2, ...(max >= 5 && this.facing !== 'user' ? [5] : [])], near = stops.findLast(s => this.aim >= s - 0.05) ?? stops[0];
+    $('camZoom').replaceChildren(...stops.map(s => this.ui.button('', times(s === near ? this.aim : s), () => this.setZoom(s), s === near)));
   }
   gestures() {
     const view = $('camView'), down = new Map(); let pinch = null, start = null;
     const gap = () => { const [a, b] = [...down.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
     view.onpointerdown = e => {
       view.setPointerCapture(e.pointerId); down.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (down.size === 2) { pinch = { gap: gap(), zoom: this.zoom }; start = null; } else start = down.size === 1 ? { x: e.clientX, y: e.clientY, light: this.light, moved: false } : null;
+      if (down.size === 2) { pinch = { gap: gap(), zoom: this.zoom }; this.pinching = true; start = null; } else start = down.size === 1 ? { x: e.clientX, y: e.clientY, light: this.light, moved: false } : null;
     };
     view.onpointermove = e => {
       if (!down.has(e.pointerId)) return;
@@ -134,8 +158,8 @@ export class Camera {
       if (!start.moved && Math.hypot(e.clientX - start.x, dy) > 10) { start.moved = true; start.y = e.clientY; return; }
       if (start.moved && !$('camFocus').hidden) this.setLight(start.light + dy / 160);
     };
-    view.onpointerup = e => { const tap = start && !start.moved && down.size === 1; down.delete(e.pointerId); if (down.size < 2) pinch = null; start = null; if (tap) this.focus(e.clientX, e.clientY); };
-    view.onpointercancel = e => { down.delete(e.pointerId); pinch = start = null; };
+    view.onpointerup = e => { const tap = start && !start.moved && down.size === 1; down.delete(e.pointerId); if (down.size < 2) { pinch = null; this.pinching = false; } start = null; if (tap) this.focus(e.clientX, e.clientY); };
+    view.onpointercancel = e => { down.delete(e.pointerId); pinch = start = null; this.pinching = false; };
   }
   ring() { $('camFocus').hidden = false; clearTimeout(this.ringTimer); this.ringTimer = setTimeout(() => { $('camFocus').hidden = true; }, 3000); }
   /** Focuses and measures the light where the person touched the picture. */
@@ -175,32 +199,36 @@ export class Camera {
     return canvas;
   }
   loop(run) {
-    let shown = -1;
+    let shown = -1, rest = 0;
     const tick = () => {
       if (run !== this.run) return;
       requestAnimationFrame(tick);
-      if (!this.video.videoWidth || this.video.currentTime === shown) return; // No new frame yet.
+      this.glide();
+      if (!this.video.videoWidth || this.video.currentTime === shown || this.turning) return; // No new frame yet.
+      const from = performance.now();
+      if (this.moving && from < rest) return; // Leaves time for the gliding between pictures.
       shown = this.video.currentTime;
-      try { this.frame(); } catch (error) { if (!this.warned) console.error(error); this.warned = true; }
+      try { this.frame(); rest = performance.now() + (performance.now() - from); } catch (error) { if (!this.warned) console.error(error); this.warned = true; }
     };
     tick();
   }
   frame() {
     const from = performance.now(), { engine, photo, small } = this, look = this.look = effective(this.wanted);
-    this.grab(photo, this.side);
+    const quick = this.moving && this.drawn, before = this.drawn; // While zooming: fewer pixels, and the known faces grow along.
+    this.grab(photo, quick ? 640 : this.side); this.drawn = Math.max(1, this.zoom / this.hard) * this.hard;
     const k = (this.side > 720 ? 288 : 256) / Math.max(photo.width, photo.height), w = Math.round(photo.width * k), h = Math.round(photo.height * k);
     if (small.width !== w || small.height !== h) { small.width = w; small.height = h; this.last = []; }
     const g = small.getContext('2d', { willReadFrequently: true }); g.drawImage(photo, 0, 0, w, h);
-    const faces = this.steady(this.find?.(small) ?? []), need = new Set(Object.keys(NEEDS).filter(key => look.v[key] > 0).flatMap(key => NEEDS[key]));
+    const grow = this.drawn / before, faces = quick ? this.last = this.last.map(f => ({ ...f, m: f.m.map(p => p.map((v, c) => c < 2 ? 0.5 + (v - 0.5) * grow : v)) })) : this.steady(this.find?.(small) ?? []), need = new Set(Object.keys(NEEDS).filter(key => look.v[key] > 0).flatMap(key => NEEDS[key]));
     if (!look.v.bgBlur) this.scene = null;
     engine.live(photo, small, faces, need, this.side > 720 ? 1.5 : 1.25, this.scene);
-    if (look.v.bgBlur) this.person();
+    if (look.v.bgBlur && !quick) this.person();
     engine.render(look, Infinity);
     $('camView').classList.remove('wait'); this.place();
     if (!this.seen) { this.seen = true; if (this.tab !== 'beauty') this.panel(); }
     // An older phone gets a smaller preview rather than a stuttering one. The photo itself stays full size.
-    this.slow = this.slow * 0.9 + (performance.now() - from) * 0.1;
-    if (this.slow > 55 && this.side > 720) { this.side = 720; this.slow = 0; }
+    if (!quick) this.slow = this.slow * 0.9 + (performance.now() - from) * 0.1;
+    if (this.slow > 45 && this.side > 720) { this.side = 720; this.slow = 0; }
   }
   /** Finds the person a few times a second; the frames between use the last answer. */
   person() {
@@ -244,17 +272,16 @@ export class Camera {
     if (this.shooting) { this.next = true; return; } // A quick second tap waits its turn.
     if (this.full()) { $('camHint').textContent = 'Đang lưu ảnh, bạn chờ một chút'; $('camHint').hidden = false; clearTimeout(this.waitTimer); this.waitTimer = setTimeout(() => { $('camHint').hidden = true; }, 1500); return; }
     this.shooting = true;
-    const { flash, facing, track } = this, torch = flash && facing !== 'user' && this.can.torch, screen = flash && !torch, light = on => track.applyConstraints({ advanced: [{ torch: on }] }).catch(() => {});
+    const { flash, facing } = this, screen = flash && facing === 'user';
     try {
-      // The light needs a moment before the camera has adjusted to it.
-      if (torch) { await light(true); await sleep(550); }
+      // The camera needs a moment to adjust to the light of the screen.
       if (screen) { $('camFlash').hidden = false; await sleep(450); }
       if (!this.stream) return;
       const canvas = this.grab(newCanvas(), SHOT_SIDE), edits = structuredClone(this.wanted), small = newCanvas(), k = 160 / Math.max($('camView').width, $('camView').height);
       small.width = $('camView').width * k; small.height = $('camView').height * k; small.getContext('2d').drawImage($('camView'), 0, 0, small.width, small.height);
       this.onShot(canvas, edits, small);
       if (!screen) { $('camFlash').hidden = false; await sleep(70); }
-    } finally { $('camFlash').hidden = true; this.shooting = false; if (torch) light(false); }
+    } finally { $('camFlash').hidden = true; this.shooting = false; }
     if (this.next) { this.next = false; if (this.stream) this.shoot(); }
   }
 
