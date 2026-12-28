@@ -704,17 +704,17 @@ $('stay').onclick = () => $('leave').close();
 $('save').onclick = async () => { if (busy) return; if (tool) await acceptTool(); await document.fonts.ready; finish(() => flat(PHOTO_SIDE), 'editor'); };
 $('doneBack').onclick = () => { show(doneFrom); if (doneFrom === 'editor') refresh(); else collage.show(); };
 $('doneHome').onclick = goHome; $('another').onclick = () => { if (fromCamera) return openCamera(); goHome(); choose(null); };
-const PHONE = window.XinhApp; // Present only inside the Android app.
-/** Hands the photo to the Android app. `act` is 'save' or 'share'. */
+const PHONE = window.XinhApp; // Present only inside the Android and iPhone apps.
+/** Hands the photo to the app around this page. `act` is 'save' or 'share'. */
 async function toPhone(file, act) {
   const check = error => { if (error) throw new Error(error); }, bytes = new Uint8Array(await file.arrayBuffer()), step = 3 << 18;
-  check(PHONE.begin());
+  check(await PHONE.begin());
   for (let i = 0; i < bytes.length; i += step) {
     let text = '';
     for (let k = i; k < Math.min(i + step, bytes.length); k += 32768) text += String.fromCharCode(...bytes.subarray(k, Math.min(k + 32768, i + step)));
-    check(PHONE.add(btoa(text)));
+    check(await PHONE.add(btoa(text)));
   }
-  check(PHONE[act](file.name, file.type));
+  check(await PHONE[act](file.name, file.type));
 }
 async function shareFile(file) {
   if (PHONE) { try { await toPhone(file, 'share'); } catch (error) { console.error(error); $('saveError').textContent = 'Chưa mở được bảng chia sẻ. Bạn hãy thử lại.'; } return; }
@@ -728,7 +728,7 @@ $('share').onclick = () => shareFile(resultFile());
 $('download').onclick = async () => {
   const file = resultFile(), { name } = file;
   if (PHONE) {
-    try { await toPhone(file, 'save'); $('saveError').textContent = ''; toast('Đã lưu vào thư viện ảnh, album Xinh lung linh.'); }
+    try { await toPhone(file, 'save'); $('saveError').textContent = ''; toast(PHONE.saved ?? 'Đã lưu vào thư viện ảnh, album Xinh lung linh.'); }
     catch (error) { console.error(error); $('saveError').textContent = `Chưa lưu được ảnh. Bạn hãy thử lại. (${error.message.slice(0, 80)})`; }
     return;
   }

@@ -2,7 +2,7 @@
 // on the next open; the large models and fonts never change and come from the cache.
 const CACHE = 'net-1';
 self.addEventListener('install', () => self.skipWaiting());
-self.addEventListener('activate', e => e.waitUntil(caches.keys().then(names => Promise.all(names.filter(n => n !== CACHE).map(n => caches.delete(n)))).then(() => self.clients.claim())));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(names => Promise.all(names.filter(n => n.startsWith('net-') && n !== CACHE).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 const keep = async (request, response) => { if (response.ok) await (await caches.open(CACHE)).put(request, response.clone()); return response; };
 self.addEventListener('fetch', e => {
   const { request } = e, url = new URL(request.url);
